@@ -589,3 +589,30 @@ enum APISender {
         return APIResponse(status: http.statusCode, headers: headers, body: data, ms: ms, url: http.url?.absoluteString ?? req.url?.absoluteString ?? "")
     }
 }
+
+extension AppStore {
+    /// A request's variables: its collection's, its folders' and the chosen
+    /// environment's, with locked values read from the Keychain.
+    func apiVariables(_ api: APIWorkspace, for r: APIRequest) throws -> [String: String] {
+        var out: [String: String] = [:]
+        func locked(_ v: APIField, _ account: String, _ where_: String) throws -> String {
+            guard let value = try keychain.get(account) else {
+                throw APISender.BuildError(message: "\(v.key) is locked, but this Mac's Keychain has no value for it. Set it again in \(where_).")
+            }
+            return value
+        }
+        if let c = api.collection(of: r.id) {
+            for v in c.variables where v.on && !v.key.isEmpty {
+                out[v.key] = c.secrets.contains(v.id) ? try locked(v, c.secretAccount(v), "the collection's variables") : v.value
+            }
+        }
+        for p in api.ancestors(of: r.id).reversed() {
+            for v in api.folder(p)?.variables ?? [] where v.on && !v.key.isEmpty { out[v.key] = v.value }
+        }
+        guard let env = api.environment else { return out }
+        for v in env.vars where v.on && !v.key.isEmpty {
+            out[v.key] = env.secrets.contains(v.id) ? try locked(v, env.secretAccount(v), "Edit Environments") : v.value
+        }
+        return out
+    }
+}

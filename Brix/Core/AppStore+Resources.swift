@@ -292,7 +292,7 @@ extension AppStore {
         }
     }
 
-    private func performConnect(_ h: SSHHost, openShell: Bool, project: ProjectID?) {
+    func performConnect(_ h: SSHHost, openShell: Bool, project: ProjectID?) {
         hostStatus[h.id] = .connecting
         Task {
             do {

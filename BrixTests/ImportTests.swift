@@ -630,7 +630,11 @@ final class CompatibilityTests: XCTestCase {
         XCTAssertEqual(d.agentAccess, .schema)
         XCTAssertEqual(d.route, .direct)
         let oldProject = #"{"id":"p","name":"p","path":"~/p","language":"","framework":"","hue":"violet","isPinned":false,"lastOpened":0}"#
-        XCTAssertEqual(try JSONDecoder().decode(Project.self, from: Data(oldProject.utf8)).name, "p")
+        var proj = try JSONDecoder().decode(Project.self, from: Data(oldProject.utf8))
+        XCTAssertEqual(proj.name, "p")
+        XCTAssertEqual(proj.hiddenCards, [])
+        proj.hiddenCards = [OverviewCard.commits.rawValue]
+        XCTAssertEqual(try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(proj)).hiddenCards, ["commits"])
     }
 }
 

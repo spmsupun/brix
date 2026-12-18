@@ -43,6 +43,7 @@ struct RootView: View {
         .ignoresSafeArea(.container, edges: .top)
         .coordinateSpace(name: "root")
         .overlay(alignment: .bottomTrailing) { ToastStack().padding(.trailing, 18).padding(.bottom, 38) }
+        .overlay { IDEDiffOverlay() }
         .overlay { PopoverHost() }
         .overlayPreferenceValue(GuideAnchorKey.self) { GuideOverlay(anchors: $0) }
         .task {
@@ -149,6 +150,7 @@ struct ConfirmationHost: ViewModifier {
                                                             set: { if !$0, let shown { store.answerConfirmation(shown.id, confirmed: false) } }),
                    presenting: shown) { c in
                 Button(c.confirmTitle, role: c.destructive ? .destructive : nil) { store.answerConfirmation(c.id, confirmed: true) }
+                if let t = c.alwaysTitle { Button(t) { store.answerConfirmation(c.id, confirmed: true, always: true) } }
                 Button("Cancel", role: .cancel) { store.answerConfirmation(c.id, confirmed: false) }
             } message: { c in
                 Text(c.message)
@@ -257,6 +259,8 @@ struct StatusBar: View {
             divider
             ForEach(providers) { a in UsageSegment(agent: a, windows: store.agentUsage[a.id] ?? []) }
         }
+        divider
+        MemorySegment()
         divider
         let online = store.library.hosts.filter { store.hostStatus[$0.id]?.isLive == true }.count
         segment(help: "\(online) of \(store.library.hosts.count) servers connected", action: { store.go(.ssh) }) {
@@ -381,6 +385,55 @@ private struct UsageSegment: View {
         let m = max(0, Int(d.timeIntervalSinceNow / 60))
         return m >= 1440 ? "\(m / 1440)d \(m % 1440 / 60)h" : m >= 60 ? "\(m / 60)h \(m % 60)m" : "\(m)m"
     }
+}
+
+/// This Mac's memory in use, with Brix's own share drawn first in the accent
+/// colour on the same mini bar. Two kernel calls, read every 5 s while visible.
+private struct MemorySegment: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.accent) private var accent
+    @State private var used = 0.0
+    @State private var brix = 0.0
+    private let total = Double(ProcessInfo.processInfo.physicalMemory)
+
+    var body: some View {
+        let share = total > 0 ? min(used / total, 1) : 0
+        let mine = total > 0 ? min(brix / total, share) : 0
+        let w: CGFloat = 40
+        Button { store.go(.overview) } label: {
+            HStack(spacing: 5) {
+                Text("RAM").foregroundStyle(Theme.text3)
+                Capsule().fill(Color.white(0.08)).frame(width: w, height: 4)
+                    .overlay(alignment: .leading) {
+                        // ponytail: Brix gets at least 2 pt so a few hundred MB of 16+ GB stays visible.
+                        HStack(spacing: 0) {
+                            Rectangle().fill(accent).frame(width: brix > 0 ? max(w * mine, 2) : 0)
+                            Rectangle().fill(share >= 0.85 ? Theme.red : share >= 0.75 ? Theme.amber : Theme.blue)
+                                .frame(width: max(w * share - (brix > 0 ? max(w * mine, 2) : 0), 0))
+                        }
+                        .frame(height: 4).clipShape(Capsule())
+                    }
+                Text("\(Self.gb(used)) / \(Self.gb(total)) GB").font(Typo.mono(10.5)).foregroundStyle(Theme.body)
+                Text("Brix \(ByteCountFormatter.string(fromByteCount: Int64(brix), countStyle: .memory))").font(Typo.mono(10.5)).foregroundStyle(accent)
+            }
+            .fixedSize()
+            .padding(.horizontal, 8).frame(height: 20)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.hand)
+        .help("This Mac: \(Self.gb(used)) of \(Self.gb(total)) GB in use (Activity Monitor's Memory Used). Brix itself: \(ByteCountFormatter.string(fromByteCount: Int64(brix), countStyle: .memory)), not counting its terminals and agents. Click for This Mac.")
+        .accessibilityLabel("Memory: \(Self.gb(used)) of \(Self.gb(total)) gigabytes used, Brix \(ByteCountFormatter.string(fromByteCount: Int64(brix), countStyle: .memory))")
+        .task {
+            while !Task.isCancelled {
+                if store.windowVisible || used == 0 {
+                    (used, brix) = await Task.detached(priority: .utility) { (MacStats.Sampler.memoryUsed(), MacStats.Sampler.appFootprint()) }.value
+                }
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+        }
+    }
+
+    static func gb(_ b: Double) -> String { String(format: b >= 10 * 1_073_741_824 ? "%.0f" : "%.1f", b / 1_073_741_824) }
 }
 
 // MARK: - Toasts

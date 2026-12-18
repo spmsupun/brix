@@ -94,20 +94,25 @@ extension AppStore {
     }
 
     /// mysqldump and mysql need a database to name; with none they only print their usage.
-    private func needsDatabase(_ d: DatabaseConnection, to verb: String) -> Bool {
+    func needsDatabase(_ d: DatabaseConnection, to verb: String) -> Bool {
         guard d.kind == .mysql, d.database.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
         toast(.info, "\(d.name) has no database name", detail: "Set the database in its settings to \(verb) it.")
         return true
     }
 
-    func dumpDatabase(_ d: DatabaseConnection) {
+    /// `to`: where to write it (AI control); nil asks with a save panel.
+    func dumpDatabase(_ d: DatabaseConnection, to given: URL? = nil) {
         guard !d.isSample else { toast(.info, "Sample databases can't be dumped"); return }
         guard !needsDatabase(d, to: "dump") else { return }
-        let panel = NSSavePanel()
         let custom = d.kind == .postgres
-        panel.nameFieldStringValue = "\(d.database.ifEmpty(d.name))-\(Date().formatted(.iso8601.year().month().day()))\(custom ? ".dump" : ".sql")"
-        panel.message = custom ? "PostgreSQL custom format (restore with pg_restore). Name it .sql for plain SQL." : "Plain SQL dump"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let url: URL
+        if let given { url = given } else {
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = "\(d.database.ifEmpty(d.name))-\(Date().formatted(.iso8601.year().month().day()))\(custom ? ".dump" : ".sql")"
+            panel.message = custom ? "PostgreSQL custom format (restore with pg_restore). Name it .sql for plain SQL." : "Plain SQL dump"
+            guard panel.runModal() == .OK, let picked = panel.url else { return }
+            url = picked
+        }
         let asCustom = custom && url.pathExtension != "sql"
         let tool = Self.clientTool(d.kind, dump: true)
         guard let path = ProcessRunner.which(tool) else {
@@ -131,17 +136,22 @@ extension AppStore {
         }
     }
 
-    func restoreDatabase(_ d: DatabaseConnection) {
+    /// `from`: the dump to restore (AI control); nil asks with an open panel. Always confirms.
+    func restoreDatabase(_ d: DatabaseConnection, from given: URL? = nil) {
         guard !d.isSample else { toast(.info, "Sample databases can't be restored"); return }
         if d.readOnly {
             toast(.info, "\(d.name) is read-only", detail: "Turn off read-only in its settings to restore into it.")
             return
         }
         guard !needsDatabase(d, to: "restore into") else { return }
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = false
-        panel.message = "Choose a .sql file or a PostgreSQL custom-format dump to restore into \(d.name)"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let url: URL
+        if let given { url = given } else {
+            let panel = NSOpenPanel()
+            panel.allowsMultipleSelection = false
+            panel.message = "Choose a .sql file or a PostgreSQL custom-format dump to restore into \(d.name)"
+            guard panel.runModal() == .OK, let picked = panel.url else { return }
+            url = picked
+        }
         let custom = d.kind == .postgres && url.pathExtension != "sql"
         let tool = Self.clientTool(d.kind, dump: false, custom: custom)
         guard let path = ProcessRunner.which(tool) else {
@@ -181,14 +191,15 @@ extension AppStore {
     }
 
     /// psql / mysql / sqlite3 in a terminal, connected and with the password set.
-    func openDatabaseCLI(_ d: DatabaseConnection) {
-        guard !d.isSample else { toast(.info, "Sample databases have no CLI"); return }
+    @discardableResult
+    func openDatabaseCLI(_ d: DatabaseConnection) -> TerminalSession? {
+        guard !d.isSample else { toast(.info, "Sample databases have no CLI"); return nil }
         let tool = Self.clientTool(d.kind, dump: false)
-        guard ProcessRunner.which(tool) != nil else { toast(.error, "\(tool) not found", detail: Self.installHint(d.kind)); return }
+        guard ProcessRunner.which(tool) != nil else { toast(.error, "\(tool) not found", detail: Self.installHint(d.kind)); return nil }
         let q = ProcessRunner.shellQuote
         guard d.tunnelHostID == nil else {
             toast(.info, "Use the SQL editor for tunnelled databases", detail: "The CLI needs a direct connection.")
-            return
+            return nil
         }
         var env: [String: String] = [:]
         var options = ""
@@ -217,6 +228,8 @@ extension AppStore {
         route = .terminals
         focusedSessionID = s.id
         if let secret { removeOnceConnected(secret, session: s.id) }
+        if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i].envTag = d.tag; sessions[i].envDatabases = true }
+        return s
     }
 
     /// The client reads its password file as it connects: remove the file once its

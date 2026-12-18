@@ -225,6 +225,9 @@ private struct FullSidebar: View {
             }
             Spacer(minLength: 0)
             HStack(spacing: 6) {
+                // Running pipelines here and in its repositories: a long second line cut "CI running" off.
+                let ci = store.runningPipelines(p.id)
+                if ci > 0 { PipelineBadge(count: ci) }
                 // One status: an agent waiting (while folded, its row is hidden), else the changes.
                 if !open, agents.contains(where: { $0.state == .needsInput }) {
                     Text("Input").font(Typo.ui(10, .semibold)).foregroundStyle(Color(hex: 0x09090B))
@@ -279,7 +282,7 @@ private struct FullSidebar: View {
 
     static let agentOrange = Color(hex: 0xE07B53)
 
-    /// "3 sessions · agent working · CI running", or nothing for a quiet project.
+    /// "3 sessions · agent working", or nothing for a quiet project. Running CI is a badge.
     /// The path is in the tooltip; branches are in the toolbar's project header.
     private func subLine(_ p: Project, repos: [Project]) -> Text? {
         let ids = Set(repos.map(\.id) + [p.id])
@@ -288,7 +291,6 @@ private struct FullSidebar: View {
         if !repos.isEmpty { parts.append("\(repos.count) repos") }
         if !sessions.isEmpty { parts.append(sessions.count == 1 ? "1 session" : "\(sessions.count) sessions") }
         if sessions.contains(where: { $0.kind == .agent && $0.state == .running }) { parts.append("agent working") }
-        if ids.contains(where: { store.runningPipelines($0) > 0 }) { parts.append("CI running") }
         guard !parts.isEmpty else { return nil }
         return Text(parts.joined(separator: " · ")).font(Typo.ui(10.5)).foregroundColor(Theme.text3)
     }

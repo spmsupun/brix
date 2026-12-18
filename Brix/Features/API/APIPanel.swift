@@ -729,28 +729,7 @@ struct APIPanel: View {
 
     /// The collection's variables, then the chosen environment's on top; a locked value
     /// that can't be read stops the send.
-    private func variables(for r: APIRequest) throws -> [String: String] {
-        var out: [String: String] = [:]
-        func locked(_ v: APIField, _ account: String, _ where_: String) throws -> String {
-            guard let value = try store.keychain.get(account) else {
-                throw APISender.BuildError(message: "\(v.key) is locked, but this Mac's Keychain has no value for it. Set it again in \(where_).")
-            }
-            return value
-        }
-        if let c = ws.api.collection(of: r.id) {
-            for v in c.variables where v.on && !v.key.isEmpty {
-                out[v.key] = c.secrets.contains(v.id) ? try locked(v, c.secretAccount(v), "the collection's variables") : v.value
-            }
-        }
-        for p in ws.api.ancestors(of: r.id).reversed() {
-            for v in ws.api.folder(p)?.variables ?? [] where v.on && !v.key.isEmpty { out[v.key] = v.value }
-        }
-        guard let env = ws.api.environment else { return out }
-        for v in env.vars where v.on && !v.key.isEmpty {
-            out[v.key] = env.secrets.contains(v.id) ? try locked(v, env.secretAccount(v), "Edit Environments") : v.value
-        }
-        return out
-    }
+    private func variables(for r: APIRequest) throws -> [String: String] { try store.apiVariables(ws.api, for: r) }
 
     private func send(_ id: String) {
         guard tasks[id] == nil, let r = ws.api.request(id) else { return }

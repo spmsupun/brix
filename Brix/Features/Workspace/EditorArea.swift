@@ -168,6 +168,14 @@ struct EditorPane: View {
                 IconButton(symbol: "xmark", label: "Close split", size: 20, iconSize: 9) { ws.state.splitFile = nil }
             }
             if let c = change { AddDel(add: c.add, del: c.del, size: 11) }
+            if BrixIDEServer.shared.connected(in: ws.projectID), let abs = absolute {
+                Button { BrixIDEServer.shared.mention(path: abs) } label: {
+                    Label("Send to Claude", systemImage: "arrow.up.right.square").labelStyle(.titleAndIcon).foregroundStyle(Theme.agentText)
+                }
+                .buttonStyle(.hand)
+                .keyboardShortcut("k", modifiers: [.option, .command])
+                .help("Add the selected lines (or this file) to the Claude Code prompt as @file#lines (⌥⌘K)")
+            }
         }
         .font(Typo.ui(11.5))
         .lineLimit(1)
@@ -205,7 +213,8 @@ struct EditorPane: View {
                          onChange: { new in ws.drafts[path] = new == text ? nil : new },
                          marks: ws.gutter[path] ?? [], highlight: claudeEditing ? ws.claudeBlock(in: path) : nil,
                          highlightColor: ws.project?.hue.color ?? Theme.violet, background: inTile ? Theme.pane : Theme.editor,
-                         onCursor: { l, c in ws.cursor = (l, c); ws.cursorPath = path })
+                         onCursor: { l, c in ws.cursor = (l, c); ws.cursorPath = path },
+                         onSelection: { r, t in if let abs = absolute { BrixIDEServer.shared.selectionChanged(path: abs, text: t, range: r) } })
                     .overlay(alignment: .topTrailing) {
                         if lang == .markdown { mdToggle }
                     }
@@ -214,6 +223,12 @@ struct EditorPane: View {
                     }
             }
         }
+    }
+
+    /// The file's absolute path, for Claude Code; nil for sample projects.
+    private var absolute: String? {
+        guard let p = ws.project, !p.isSample else { return nil }
+        return p.url.appendingPathComponent(path).path
     }
 
     private var claudeEditing: Bool {

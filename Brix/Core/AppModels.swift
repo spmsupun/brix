@@ -223,6 +223,9 @@ struct Confirmation: Identifiable {
     var typeToConfirm: String? = nil
     var action: () -> Void
     var onCancel: (() -> Void)? = nil
+    /// A third button (AI control's "Always Allow"): its own answer, run instead of `action`.
+    var alwaysTitle: String? = nil
+    var always: (() -> Void)? = nil
 }
 
 enum ActiveSheet: Identifiable {
@@ -299,13 +302,16 @@ struct SessionDescriptor: Codable, Hashable {
     var isChat: Bool?
     /// Finished work you hadn't looked at when Brix quit (shown as Done again); nil when read.
     var unread: Bool? = nil
+    /// TerminalSession.envTag; nil before this existed.
+    var envTag: EnvTag? = nil
+    var envDatabases: Bool? = nil
 }
 
 extension SessionDescriptor {
     init(_ s: TerminalSession) {
         self.init(id: s.id, title: s.title, kind: s.kind, hostID: s.hostID, cwd: s.cwd, command: Self.command(of: s),
                   agentID: s.agentID, externalID: s.externalID, task: s.task.isEmpty ? nil : s.task, isChat: s.kind == .agent ? s.isChat : nil,
-                  unread: s.unseen ? true : nil)
+                  unread: s.unseen ? true : nil, envTag: s.envTag, envDatabases: s.envDatabases ? true : nil)
     }
 
     /// What a logs tail or server shell runs, so it comes back running it (a

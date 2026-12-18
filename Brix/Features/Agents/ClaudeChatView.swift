@@ -902,9 +902,11 @@ private struct ToolCard: View {
 struct DiffBlock: View {
     let diff: ClaudeChat.Diff
     var maxLines = 400
+    /// Lines worked out beforehand (a big diff), instead of on every redraw.
+    var precomputed: [(String, String)]? = nil
 
     var body: some View {
-        let all = Self.lines(diff)
+        let all = precomputed ?? Self.lines(diff)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(all.prefix(maxLines).enumerated()), id: \.offset) { _, l in
                 Text(l.0 + " " + l.1).font(Typo.mono(11)).foregroundStyle(l.0 == "-" ? Theme.red : (l.0 == "+" ? Theme.green : Theme.text3))

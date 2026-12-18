@@ -403,7 +403,7 @@ final class AgentDBGateway {
         }
     }
 
-    private func schema(_ d: DatabaseConnection, store: AppStore) async -> (Int, String) {
+    func schema(_ d: DatabaseConnection, store: AppStore) async -> (Int, String) {
         do {
             let svc = store.svc(d).db, conn = Self.agentConnection(d), pw = store.dbPassword(d)
             let tree = try await svc.schema(conn, password: pw)
@@ -425,7 +425,7 @@ final class AgentDBGateway {
         }
     }
 
-    private func run(_ sql: String, on d: DatabaseConnection, unlock: Bool, store: AppStore) async -> (Int, String) {
+    func run(_ sql: String, on d: DatabaseConnection, unlock: Bool, store: AppStore) async -> (Int, String) {
         var conn = Self.agentConnection(d)
         // Reads run in a read-only transaction whatever the connection allows.
         conn.readOnly = !unlock

@@ -44,6 +44,8 @@ struct Project: Codable, Identifiable, Hashable {
     /// A repository inside another project's folder (frontend, backend…): shown
     /// nested under that project.
     var parentID: ProjectID? = nil
+    /// Overview cards turned off for this project (OverviewCard raw values).
+    var hiddenCards: [String] = []
 
     var initials: String {
         if let mark, !mark.isEmpty { return mark }
@@ -390,6 +392,7 @@ extension Project {
         githubAccount = try? c.decodeIfPresent(String.self, forKey: .githubAccount)
         githubAccountSeen = try? c.decodeIfPresent(String.self, forKey: .githubAccountSeen)
         parentID = try? c.decodeIfPresent(ProjectID.self, forKey: .parentID)
+        hiddenCards = (try? c.decodeIfPresent([String].self, forKey: .hiddenCards)) ?? []
     }
 }
 
@@ -646,6 +649,15 @@ struct HostMetrics: Equatable {
     var load: String
     var uptime: String
     var os: String
+    /// Bytes as (used, total); nil when the server didn't report them.
+    var memoryBytes: (used: Int64, total: Int64)?
+    var diskBytes: (used: Int64, total: Int64)?
+
+    static func == (a: Self, b: Self) -> Bool {
+        (a.cpu, a.memory, a.disk, a.load, a.uptime, a.os) == (b.cpu, b.memory, b.disk, b.load, b.uptime, b.os)
+            && a.memoryBytes?.used == b.memoryBytes?.used && a.memoryBytes?.total == b.memoryBytes?.total
+            && a.diskBytes?.used == b.diskBytes?.used && a.diskBytes?.total == b.diskBytes?.total
+    }
 }
 
 // MARK: - Files
@@ -897,6 +909,12 @@ struct TerminalSession: Identifiable, Hashable {
     /// Marked unread by hand: stays flagged while on screen, until you open it from a list.
     var markedUnread = false
     /// Mock sessions loaded from the sample workspace.
+    /// The environment a container shell or log tail runs in, for the MCP server
+    /// (a server session has its server's tag through hostID).
+    var envTag: EnvTag? = nil
+    /// A database command line (psql, mysql): AI control treats it as that
+    /// environment's databases, not a plain terminal.
+    var envDatabases = false
     var isSampleSession: Bool = false
 
     var isRemote: Bool { hostID != nil }

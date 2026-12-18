@@ -419,6 +419,12 @@ final class ParserTests: XCTestCase {
         XCTAssertEqual(m.cpu, 0.25, accuracy: 0.001)
         XCTAssertEqual(m.memory, 0.61, accuracy: 0.001)
         XCTAssertEqual(m.uptime, "3 days, 2 hours")
+        XCTAssertNil(m.memoryBytes, "No sizes reported, none shown")
+        let b = LiveMetricsService.parse("LOAD=0.1 0.1 0.1\nMEM=0.18\nMEMB=3113851289 17179869184\nDISK=0.58\nDISKB=1209462790553 2199023255552\n")
+        XCTAssertEqual(b.memoryBytes?.total, 17179869184)
+        XCTAssertEqual(HostDetail.sizes(b.memoryBytes!), "2.9 / 16 GB")
+        XCTAssertEqual(HostDetail.sizes(b.diskBytes!), "1.1 / 2.0 TB")
+        XCTAssertNil(LiveMetricsService.parse("MEMB=5 0\n").memoryBytes, "A zero total is not a size")
     }
 
     func testDockerPSParse() {

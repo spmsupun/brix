@@ -232,8 +232,8 @@ struct HostDetail: View {
                             }
                             if let m {
                                 healthRow("CPU", m.cpu, Theme.green)
-                                healthRow("Memory", m.memory, Theme.amber)
-                                healthRow("Disk", m.disk, Theme.blue)
+                                healthRow("Memory", m.memory, Theme.amber, size: m.memoryBytes)
+                                healthRow("Disk", m.disk, Theme.blue, size: m.diskBytes)
                                 Text("Load \(m.load) · up \(m.uptime)").font(Typo.mono(11)).foregroundStyle(Theme.text3).lineLimit(1)
                             } else if !checking {
                                 Text(status.isLive ? "Collecting metrics…" : "Check reads CPU, memory and disk over SSH without opening a terminal.").font(Typo.ui(12)).foregroundStyle(Theme.text3)
@@ -347,13 +347,24 @@ struct HostDetail: View {
         .hairlineBottom(Color.white(0.04))
     }
 
-    private func healthRow(_ label: String, _ v: Double, _ c: Color) -> some View {
+    private func healthRow(_ label: String, _ v: Double, _ c: Color, size: (used: Int64, total: Int64)? = nil) -> some View {
         HStack(spacing: 10) {
             Text(label).font(Typo.ui(12)).foregroundStyle(Theme.text2).frame(width: 60, alignment: .leading)
             MeterBar(label: label, value: v, color: c, showLabel: false)
+            if let size {
+                Text(Self.sizes(size)).font(Typo.ui(12)).monospacedDigit().foregroundStyle(Theme.text3).lineLimit(1).fixedSize()
+            }
             Text("\(Int((v * 100).rounded()))%").font(Typo.ui(12)).monospacedDigit().foregroundStyle(Theme.text).frame(width: 36, alignment: .trailing)
         }
         .animation(.easeOut(duration: 0.4), value: v)
+    }
+
+    /// "2.9 / 16 GB", or "0.4 / 1.8 TB" for big disks; binary units, as free -h and df -h show them.
+    static func sizes(_ s: (used: Int64, total: Int64)) -> String {
+        let tb = s.total >= 1 << 40
+        let unit = Double(tb ? 1 << 40 : 1 << 30)
+        func n(_ b: Int64) -> String { let x = Double(b) / unit; return x >= 10 ? "\(Int(x.rounded()))" : String(format: "%.1f", x) }
+        return "\(n(s.used)) / \(n(s.total)) \(tb ? "TB" : "GB")"
     }
 }
 

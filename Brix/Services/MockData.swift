@@ -45,7 +45,8 @@ enum MockData {
     ]
 
     static let metrics: [ResourceID: HostMetrics] = [
-        "dev": HostMetrics(cpu: 0.34, memory: 0.61, disk: 0.48, load: "0.82 0.74 0.66", uptime: "41 days", os: "Ubuntu 24.04"),
+        "dev": HostMetrics(cpu: 0.34, memory: 0.61, disk: 0.48, load: "0.82 0.74 0.66", uptime: "41 days", os: "Ubuntu 24.04",
+                           memoryBytes: (10_478_223_360, 17_179_869_184), diskBytes: (123_480_309_760, 257_698_037_760)),
         "staging": HostMetrics(cpu: 0.12, memory: 0.44, disk: 0.37, load: "0.21 0.30 0.28", uptime: "12 days", os: "Ubuntu 22.04"),
         "prod": HostMetrics(cpu: 0.58, memory: 0.72, disk: 0.66, load: "2.10 1.96 1.88", uptime: "88 days", os: "Debian 12"),
         "bastion": HostMetrics(cpu: 0.02, memory: 0.18, disk: 0.22, load: "0.01 0.02 0.00", uptime: "140 days", os: "Amazon Linux 2023"),

@@ -180,7 +180,7 @@ final class MockFileService: FileService {
     var renamed: [ProjectID: [String: String]] = [:]
     var trashed: [ProjectID: [String]] = [:]
 
-    func tree(_ project: Project) async throws -> [FileNode] {
+    func tree(_ project: Project, open: Set<String>) async throws -> [FileNode] {
         var tree = MockData.tree(for: project.id)
         if let extra = created[project.id], !extra.isEmpty {
             var paths = flatten(tree).filter { !$0.isDirectory }.map(\.path)

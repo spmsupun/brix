@@ -3,6 +3,9 @@ import SwiftUI
 extension AppStore {
     var enabledAgents: [AgentConfig] { settings.agents.filter(\.enabled) }
 
+    /// brix-mcp for agents Brix starts, while its MCP server is on.
+    var agentMCP: String? { settings.mcp.enabled ? BrixMCPServer.bridge.path : nil }
+
     func agent(_ id: String?) -> AgentConfig? { id.flatMap { i in settings.agents.first { $0.id == i } } }
 
     func isInstalled(_ a: AgentConfig) -> Bool { agentPaths[a.id] != nil }
@@ -54,7 +57,7 @@ extension AppStore {
         let external = resume ?? (a.binary == "claude" ? UUID().uuidString.lowercased() : nil)
         let canResume = resume != nil && (a.binary != "claude" || AgentTranscripts.claudeTranscriptExists(sessionID: resume!))
         let s = newTerminal(project: nil, title: a.name, kind: .agent,
-                            command: a.launchCommand(resourceNames: [], sessionID: external, resume: canResume), attach: false,
+                            command: a.launchCommand(resourceNames: [], sessionID: external, resume: canResume, mcp: agentMCP), attach: false,
                             chat: a.binary == "claude" && (chat ?? settings.claudeNativeView))
         if let i = sessions.firstIndex(where: { $0.id == s.id }) {
             sessions[i].process = a.binary

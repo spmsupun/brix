@@ -123,8 +123,8 @@ final class LiveMetricsService: MetricsService {
     . /etc/os-release 2>/dev/null; echo "OS=${PRETTY_NAME:-$(uname -sr)}"; \
     echo "LOAD=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null || sysctl -n vm.loadavg | tr -d '{}')"; \
     echo "CPUS=$(nproc 2>/dev/null || sysctl -n hw.ncpu)"; \
-    free -b 2>/dev/null | awk '/Mem:/{printf "MEM=%.4f\\n", $3/$2}'; \
-    df -P / | awk 'NR==2{gsub("%","",$5); printf "DISK=%.4f\\n", $5/100}'; \
+    free -b 2>/dev/null | awk '/Mem:/{printf "MEM=%.4f\\nMEMB=%.0f %.0f\\n", $3/$2, $3, $2}'; \
+    df -Pk / | awk 'NR==2{gsub("%","",$5); printf "DISK=%.4f\\nDISKB=%.0f %.0f\\n", $5/100, $3*1024, $2*1024}'; \
     echo "UP=$(uptime -p 2>/dev/null || uptime | sed 's/.*up \\([^,]*\\),.*/\\1/')"
     """
 
@@ -151,7 +151,14 @@ final class LiveMetricsService: MetricsService {
         let cpus = Double(kv["CPUS"] ?? "1") ?? 1
         let l1 = Double(load.split(separator: " ").first ?? "0") ?? 0
         return HostMetrics(cpu: min(1, l1 / max(cpus, 1)), memory: Double(kv["MEM"] ?? "0") ?? 0, disk: Double(kv["DISK"] ?? "0") ?? 0,
-                           load: load, uptime: (kv["UP"] ?? "").replacingOccurrences(of: "up ", with: ""), os: kv["OS"] ?? "")
+                           load: load, uptime: (kv["UP"] ?? "").replacingOccurrences(of: "up ", with: ""), os: kv["OS"] ?? "",
+                           memoryBytes: bytes(kv["MEMB"]), diskBytes: bytes(kv["DISKB"]))
+    }
+
+    /// "used total" in bytes; nil unless both are there and total is above zero.
+    private static func bytes(_ v: String?) -> (used: Int64, total: Int64)? {
+        let n = (v ?? "").split(separator: " ").compactMap { Int64($0) }
+        return n.count == 2 && n[1] > 0 ? (n[0], n[1]) : nil
     }
 }
 

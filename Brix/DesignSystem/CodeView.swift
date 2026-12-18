@@ -25,6 +25,8 @@ struct CodeView: NSViewRepresentable {
     var onRun: (() -> Void)? = nil
     /// Caret position as a UTF-16 offset into `text`.
     var onCaret: ((Int) -> Void)? = nil
+    /// The selection (or caret) and the text it's in.
+    var onSelection: ((NSRange, String) -> Void)? = nil
     /// Lines (1-based) that start a runnable statement: a green ▶ in the gutter.
     var runLines: Set<Int> = []
     var onRunLine: ((Int) -> Void)? = nil
@@ -169,6 +171,7 @@ struct CodeView: NSViewRepresentable {
             guard let tv = textView else { return }
             let loc = tv.selectedRange().location
             parent.onCaret?(loc)
+            parent.onSelection?(tv.selectedRange(), tv.string)
             guard let cb = parent.onCursor else { return }
             let prefix = (tv.string as NSString).substring(to: min(loc, (tv.string as NSString).length))
             let line = prefix.reduce(1) { $1 == "\n" ? $0 + 1 : $0 }

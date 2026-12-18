@@ -18,7 +18,7 @@ final class LiveFileService: FileService {
 
     var gitStatusProvider: (@MainActor (Project) -> [String: GitStatus])?
 
-    func tree(_ project: Project) async throws -> [FileNode] {
+    func tree(_ project: Project, open: Set<String>) async throws -> [FileNode] {
         let root = project.url
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: root.path, isDirectory: &isDir), isDir.boolValue else {
@@ -28,13 +28,14 @@ final class LiveFileService: FileService {
         let status = await MainActor.run { provider?(project) } ?? [:]
         return await Task.detached(priority: .userInitiated) {
             var count = 0
-            return Self.walk(root, rel: "", status: status, count: &count)
+            return Self.walk(root, rel: "", status: status, open: open, count: &count)
         }.value
     }
 
-    private static func walk(_ url: URL, rel: String, status: [String: GitStatus], count: inout Int) -> [FileNode] {
-        guard count < maxNodes,
-              let items = try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey], options: [])
+    /// Past `maxNodes` a folder isn't descended (children nil: not loaded) unless
+    /// it's open, so the folders on screen are always complete and current.
+    static func walk(_ url: URL, rel: String, status: [String: GitStatus], open: Set<String>, cap: Int = maxNodes, count: inout Int) -> [FileNode] {
+        guard let items = try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey], options: [])
         else { return [] }
         var nodes: [FileNode] = []
         for item in items {
@@ -44,7 +45,7 @@ final class LiveFileService: FileService {
             let path = rel.isEmpty ? name : rel + "/" + name
             let dir = (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
             if dir {
-                let kids = isHeavy(name) ? [] : walk(item, rel: path, status: status, count: &count)
+                let kids: [FileNode]? = isHeavy(name) ? [] : count < cap || open.contains(path) ? walk(item, rel: path, status: status, open: open, cap: cap, count: &count) : nil
                 let inner = status.filter { $0.key.hasPrefix(path + "/") }.map(\.value)
                 let st: GitStatus? = inner.isEmpty ? nil : (Set(inner).count == 1 ? inner[0] : .M)
                 nodes.append(FileNode(name: name, path: path, isDirectory: true, children: kids, gitStatus: st))

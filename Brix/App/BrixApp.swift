@@ -129,6 +129,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
             store?.saveNow()
+            BrixMCPServer.shared.shutdown()
+            BrixIDEServer.shared.shutdown()
             TerminalRegistry.shared.stopAll()
             ClaudeChatRegistry.shared.stopAll()
         }

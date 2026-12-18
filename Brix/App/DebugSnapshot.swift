@@ -144,6 +144,24 @@ enum DebugSnapshot {
                 st.route = .projectHome("atlas-web")
             },
             Step(name: "ProjectHome") { st in st.sheet = nil; st.route = .projectHome("atlas-web") },
+            Step(name: "IDEDiff") { st in
+                st.route = .projectHome("atlas-web")
+                BrixIDEServer.shared.showForTest(IDEDiff(tab: "t", path: "/Users/x/Developer/atlas-web/src/lib/stripe/intent.ts",
+                    old: "export async function createIntent(amount: number) {\n  const intent = await stripe.paymentIntents.create({ amount, currency: 'usd' })\n  return intent.client_secret\n}\n",
+                    new: "export async function createIntent(amount: number, currency = 'usd') {\n  if (amount <= 0) throw new Error('amount must be positive')\n  const intent = await stripe.paymentIntents.create({ amount, currency, automatic_payment_methods: { enabled: true } })\n  return intent.client_secret\n}\n"))
+            },
+            Step(name: "SettingsAI") { st in st.settings.mcp.enabled = false; st.customizeTab = "ai"; st.route = .customize },
+            Step(name: "ProjectHomeTrimmed") { st in
+                guard var p = st.project("atlas-web") else { return }
+                p.hiddenCards = ["stats", "commits", "run", "codebase"]
+                st.updateProject(p)
+                st.route = .projectHome(p.id)
+            },
+            Step(name: "ProjectHomeNoSessions") { st in
+                guard var p = st.project("atlas-web") else { return }
+                p.hiddenCards = ["sessions", "commits", "ask"]
+                st.updateProject(p)
+            },
             Step(name: "DockerStacks") { st in st.dockerTab = "stacks"; st.route = .docker },
             Step(name: "DockerNetworks") { st in st.dockerTab = "networks"; st.route = .docker },
             Step(name: "DockerDetail") { st in st.dockerTab = "containers"; st.dockerSelection = .container(st.allDocker.first?.id ?? ""); st.route = .docker },

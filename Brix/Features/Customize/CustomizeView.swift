@@ -10,13 +10,14 @@ struct CustomizeView: View {
         HStack(alignment: .top, spacing: gap) {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
-                    SegmentedControl(options: [("layout", "Layout"), ("agents", "Agents"), ("accounts", "Accounts")], selection: Bindable(store).customizeTab, height: 26, fontSize: 12.5)
+                    SegmentedControl(options: [("layout", "Layout"), ("agents", "Agents"), ("accounts", "Accounts"), ("ai", "MCP Server")], selection: Bindable(store).customizeTab, height: 26, fontSize: 12.5)
                     Spacer()
                 }
                 .padding(.horizontal, 12).frame(height: 44).hairlineBottom()
                 switch store.customizeTab {
                 case "agents": AgentSettingsView()
                 case "accounts": AccountsSettings()
+                case "ai": MCPSettingsView()
                 default: LayoutSettings()
                 }
             }
@@ -57,6 +58,7 @@ private struct LayoutSettings: View {
                     var s = AppSettings()
                     s.agents = store.settings.agents
                     s.defaultAgent = store.settings.defaultAgent
+                    s.mcp = store.settings.mcp
                     store.settings = s
                     store.toast(.info, "Layout and appearance reset")
                 }
@@ -89,6 +91,7 @@ private struct LayoutSettings: View {
         var s = AppSettings()
         s.agents = store.settings.agents
         s.defaultAgent = store.settings.defaultAgent
+        s.mcp = store.settings.mcp
         s.expandedProjects = store.settings.expandedProjects
         s.collapsedSections = store.settings.collapsedSections
         return layout.sameArrangement(as: .preset(.code)) && layout.presetName == BuiltinPreset.code.rawValue && store.settings == s

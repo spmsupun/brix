@@ -29,7 +29,7 @@ extension AppStore {
     }
 
     /// A git action's own result; a read already running is then out of date.
-    private func setGit(_ id: ProjectID, _ s: GitRepoState) {
+    func setGit(_ id: ProjectID, _ s: GitRepoState) {
         git[id] = s
         if gitRefreshing.contains(id) { gitRefreshAgain.insert(id) }
     }

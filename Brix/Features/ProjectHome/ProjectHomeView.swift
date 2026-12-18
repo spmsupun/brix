@@ -11,6 +11,27 @@ struct ProjectHomeData {
     var counted = Date.distantPast
 }
 
+/// A card on the project overview that can be turned off per project.
+enum OverviewCard: String, CaseIterable {
+    case ask, stats, sessions, commits, repositories, run, github, connections, instructions, codebase
+    /// The right-hand column, top to bottom.
+    static let side: [OverviewCard] = [.repositories, .run, .github, .connections, .instructions, .codebase]
+    var title: String {
+        switch self {
+        case .ask: "Ask box"
+        case .stats: "Stats"
+        case .sessions: "Agent sessions"
+        case .commits: "Commits"
+        case .repositories: "Repositories"
+        case .run: "Run"
+        case .github: "GitHub"
+        case .connections: "Connections"
+        case .instructions: "AI instructions"
+        case .codebase: "Codebase"
+        }
+    }
+}
+
 /// Project overview (project selected, workspace not open): header and ask box,
 /// stats, agent sessions and activity, and Run, Connections, AI instructions and Codebase.
 struct ProjectHomeView: View {
@@ -31,33 +52,45 @@ struct ProjectHomeView: View {
 
     var body: some View {
         if let p = project {
+            let shown = { (c: OverviewCard) in !p.hiddenCards.contains(c.rawValue) }
+            let left = [OverviewCard.sessions, .commits].filter(shown)
+            let right = OverviewCard.side.filter(shown)
             VStack(spacing: space) {
-                ProjectHeader(project: p, stack: stack(p), lastFetch: lastFetch)
-                StatsRow(project: p)
+                ProjectHeader(project: p, stack: stack(p), lastFetch: lastFetch, showsAsk: shown(.ask))
+                if shown(.stats) { StatsRow(project: p) }
                 HStack(alignment: .top, spacing: space) {
-                    // Sessions and activity share the column 1.25 : 1.
-                    GeometryReader { geo in
-                        let h = geo.size.height - space
-                        VStack(spacing: space) {
-                            SessionsCard(project: p, history: history, stats: stats, reload: { Task { await loadHistory(p) } })
-                                .frame(height: h * 1.25 / 2.25)
-                            CommitsCard(project: p)
-                                .frame(height: h / 2.25)
+                    if !left.isEmpty {
+                        // Sessions and activity share the column 1.25 : 1.
+                        GeometryReader { geo in
+                            let h = geo.size.height - (left.count == 2 ? space : 0)
+                            VStack(spacing: space) {
+                                if shown(.sessions) {
+                                    SessionsCard(project: p, history: history, stats: stats, reload: { Task { await loadHistory(p) } })
+                                        .frame(height: left.count == 2 ? h * 1.25 / 2.25 : h)
+                                }
+                                if shown(.commits) {
+                                    CommitsCard(project: p)
+                                        .frame(height: left.count == 2 ? h / 2.25 : h)
+                                }
+                            }
                         }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    ScrollView {
-                        VStack(spacing: space) {
-                            if !store.children(of: p.id).isEmpty { RepositoriesCard(project: p) }
-                            RunCard(project: p, tasks: tasks)
-                            if showsGitHub(p) { GitHubCard(project: p) }
-                            ConnectionsCard(project: p)
-                            InstructionsCard(project: p, scan: scan, reload: { Task { await load(p, force: true) } })
-                            CodebaseCard(project: p, stats: codebase)
+                    if !right.isEmpty {
+                        ScrollView {
+                            VStack(spacing: space) {
+                                if shown(.repositories), !store.children(of: p.id).isEmpty { RepositoriesCard(project: p) }
+                                if shown(.run) { RunCard(project: p, tasks: tasks) }
+                                if shown(.github), showsGitHub(p) { GitHubCard(project: p) }
+                                if shown(.connections) { ConnectionsCard(project: p) }
+                                if shown(.instructions) { InstructionsCard(project: p, scan: scan, reload: { Task { await load(p, force: true) } }) }
+                                if shown(.codebase) { CodebaseCard(project: p, stats: codebase) }
+                            }
                         }
+                        .scrollIndicators(.never)
+                        .frame(maxWidth: left.isEmpty ? .infinity : 360)
+                        .frame(width: left.isEmpty ? nil : 360)
                     }
-                    .scrollIndicators(.never)
-                    .frame(width: 360)
                 }
                 .frame(maxHeight: .infinity)
             }
@@ -151,6 +184,7 @@ private struct ProjectHeader: View {
     let project: Project
     let stack: [(String, Color)]
     let lastFetch: Date?
+    let showsAsk: Bool
     @State private var prompt = ""
     @State private var refs: [String] = []
     @State private var agentID: String?
@@ -198,6 +232,15 @@ private struct ProjectHeader: View {
                 IconButton(symbol: "slider.horizontal.3", label: "Project Settings", size: 28, iconSize: 12.5, color: Theme.text) { store.route = .projectSettings(p.id) }
                     .background(RoundedRectangle(cornerRadius: 8).fill(Color.white(0.05)))
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.controlStroke))
+                MenuButton(items: { cardsMenu(p) }) {
+                    Image(systemName: "rectangle.3.group").font(.system(size: 12.5)).foregroundStyle(Theme.text)
+                        .frame(width: 28, height: 28)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.white(0.05)))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.controlStroke))
+                        .contentShape(Rectangle())
+                }
+                .help("Choose the cards on this project's overview")
+                .accessibilityLabel("Customize Overview")
                 Button { store.openProject(p.id) } label: {
                     // No Return shortcut: it took Return from the ask box and search
                     // fields, and ⌘↩ is the ask box's Start.
@@ -207,10 +250,27 @@ private struct ProjectHeader: View {
                 }
                 .buttonStyle(.hand)
             }
-            .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 12)
-            askBox(p)
+            .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, showsAsk ? 12 : 16)
+            if showsAsk { askBox(p) }
         }
         .island()
+    }
+
+    /// One tick per card, saved on this project only.
+    private func cardsMenu(_ p: Project) -> [MenuSpec] {
+        [.header("Show on \(p.name)")]
+            + OverviewCard.allCases.map { c in
+                MenuSpec(title: c.title, checked: !p.hiddenCards.contains(c.rawValue)) {
+                    guard var q = store.project(p.id) else { return }
+                    if let i = q.hiddenCards.firstIndex(of: c.rawValue) { q.hiddenCards.remove(at: i) } else { q.hiddenCards.append(c.rawValue) }
+                    store.updateProject(q)
+                }
+            }
+            + [.separator, MenuSpec(title: "Show All", enabled: !p.hiddenCards.isEmpty) {
+                guard var q = store.project(p.id) else { return }
+                q.hiddenCards = []
+                store.updateProject(q)
+            }]
     }
 
     /// Running pipelines, named; click shows them on GitHub.

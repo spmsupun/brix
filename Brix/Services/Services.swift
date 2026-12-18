@@ -27,7 +27,8 @@ protocol GitService: AnyObject {
 }
 
 protocol FileService: AnyObject {
-    func tree(_ project: Project) async throws -> [FileNode]
+    /// `open`: folders shown expanded, walked even past the size cap.
+    func tree(_ project: Project, open: Set<String>) async throws -> [FileNode]
     func read(_ project: Project, path: String) async -> FileContent
     func info(_ project: Project, path: String) async -> FileInfo
     func create(_ project: Project, path: String, isDirectory: Bool) async throws

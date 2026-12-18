@@ -12,8 +12,13 @@ final class WorkspaceStore {
         didSet {
             app.scheduleSave()
             if app.route == .workspace(projectID) { app.noteNavigation() }
+            // Opening a folder the size cap left unread loads it.
+            if !unread.isEmpty, !state.expanded.subtracting(oldValue.expanded).isDisjoint(with: unread) { loadTree() }
         }
     }
+    /// Folders past the tree's size cap, not read yet.
+    private var unread: Set<String> = []
+    private var treeLoad = 0
     /// Saved inside `state`, but kept apart while open: typing in a request
     /// doesn't redraw every view that reads the layout.
     var api = APIWorkspace() { didSet { app.scheduleSave() } }
@@ -155,11 +160,24 @@ final class WorkspaceStore {
 
     func loadTree() {
         guard let p = project else { return }
+        treeLoad += 1
+        let n = treeLoad, open = state.expanded
         Task {
             do {
-                tree = try await app.svc(p).files.tree(p)
+                let t = try await app.svc(p).files.tree(p, open: open)
+                // A slower, older walk must not replace a newer one.
+                guard n == treeLoad else { return }
+                tree = t
                 treeError = nil
+                var cut: Set<String> = []
+                func scan(_ ns: [FileNode]) { for x in ns where x.isDirectory { if let c = x.children { scan(c) } else { cut.insert(x.path) } } }
+                scan(t)
+                unread = cut
+                // Folders opened while this walk ran (expandParents opens them one by one).
+                if !state.expanded.isDisjoint(with: cut) { loadTree() }
             } catch {
+                guard n == treeLoad else { return }
+                unread = []
                 tree = []
                 treeError = error.localizedDescription
             }

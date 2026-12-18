@@ -41,6 +41,8 @@ extension AppStore {
                 argv = [Self.loginShell, "-l"]
             }
             var env: [String: String] = extraEnv
+            // `claude` run here (or started by Brix) connects to Brix as its IDE.
+            if h == nil, let port = BrixIDEServer.shared.port(for: project) { env["CLAUDE_CODE_SSE_PORT"] = String(port) }
             if let h, h.auth == .password, let pw = hostPassword(h), let ask = try? SSHCommand.askpassEnv(password: pw) {
                 env.merge(ask) { _, new in new }
             }
@@ -95,7 +97,7 @@ extension AppStore {
         // start it fresh under the same id instead of failing.
         let canResume = resume != nil && (a.binary != "claude" || AgentTranscripts.claudeTranscriptExists(sessionID: resume!))
         let shared = (linkedDatabases(id) + (p.parentID.map(linkedDatabases) ?? [])).contains { $0.agentAccess != .none }
-        let cmd = a.launchCommand(resourceNames: names, sessionID: external, resume: canResume, databases: shared)
+        let cmd = a.launchCommand(resourceNames: names, sessionID: external, resume: canResume, databases: shared, mcp: agentMCP)
         // brix-db reaches Brix's gateway with these; the session id is filled in below.
         let pending = "s-pending-\(UUID().uuidString.prefix(6))"
         var s = newTerminal(project: id, title: a.name, kind: .agent, command: cmd,
@@ -146,6 +148,7 @@ extension AppStore {
             guard let self else { return }
             let cmd = (c.isSample ? services.mock.docker : services.live.docker).shellCommand(c, host: host)
             let s = newTerminal(project: project ?? currentProjectID, title: "\(c.name) shell", kind: .shell, command: cmd, attach: (project ?? currentProjectID) != nil)
+            if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i].envTag = host?.tag ?? .local }
             if project ?? currentProjectID == nil { route = .terminals; focusedSessionID = s.id }
         }
     }
@@ -162,6 +165,7 @@ extension AppStore {
             let host = c.hostID.flatMap(self.host)
             let cmd = (c.isSample ? services.mock.docker : services.live.docker).followLogsCommand(c, host: host)
             var s = newTerminal(project: nil, title: "\(c.name) logs", kind: .logs, command: cmd, attach: false)
+            if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i].envTag = host?.tag ?? .local; s = sessions[i] }
             if c.isSample, let i = sessions.firstIndex(where: { $0.id == s.id }) {
                 Task {
                     let lines = (try? await services.mock.docker.logs(c, host: host)) ?? []
@@ -680,6 +684,8 @@ extension AppStore {
     func restored(_ id: String, from d: SessionDescriptor) {
         guard let i = sessions.firstIndex(where: { $0.id == id }) else { return }
         if d.unread == true { sessions[i].unseen = true }
+        sessions[i].envTag = d.envTag
+        sessions[i].envDatabases = d.envDatabases == true
         guard d.kind == .agent else { return }
         resuming.insert(id)
         // A reload that never settles (no idle screen) stops being quiet after a minute.

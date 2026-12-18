@@ -132,13 +132,17 @@ struct AppSettings: Codable, Equatable {
     var uiFont: UIFontChoice = .system
     /// Family for code, terminals and SQL; empty means SF Mono.
     var codeFont = ""
+    /// AI apps controlling Brix through its MCP server.
+    var mcp = MCPSettings()
+    /// Claude Code uses Brix as its IDE: edits shown here as diffs, editor selection shared.
+    var claudeIDE = true
     /// Agents this build couldn't read and left out when loading. Not saved.
     var skippedOnLoad = 0
 
     private enum CodingKeys: String, CodingKey {
         case accent, spacing, density, sidebarPosition, sidebarStyle, sidebarWidth, sidebarHidden, terminalFontSize, notifyFinished, notifyNeedsInput,
              badgeDock, notifySound, notifySoundName, notifyVolume, collapsedSections, appearance, expandedProjects, agents, defaultAgent,
-             agentSidePanel, claudeNativeView, showToolStrips, uiFont, codeFont
+             agentSidePanel, claudeNativeView, showToolStrips, uiFont, codeFont, mcp, claudeIDE
     }
 
     init() {}
@@ -176,6 +180,8 @@ struct AppSettings: Codable, Equatable {
         showToolStrips = (try? c.decode(Bool.self, forKey: .showToolStrips)) ?? d.showToolStrips
         uiFont = (try? c.decode(UIFontChoice.self, forKey: .uiFont)) ?? d.uiFont
         codeFont = (try? c.decode(String.self, forKey: .codeFont)) ?? d.codeFont
+        mcp = (try? c.decode(MCPSettings.self, forKey: .mcp)) ?? d.mcp
+        claudeIDE = (try? c.decode(Bool.self, forKey: .claudeIDE)) ?? d.claudeIDE
     }
 
     static let defaults = AppSettings()

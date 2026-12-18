@@ -40,12 +40,12 @@ extension AppStore {
     }
 
     /// Writes `brix.json` when its contents changed. Called from every save.
-    func writeProjectFiles() {
+    func writeProjectFiles(only: ProjectID? = nil) {
         // Brix Dev works in the same repositories as the installed Brix; only the
         // installed app writes their brix.json.
         guard writesProjectFiles else { return }
         // A file whose connections are being asked about is left alone until answered.
-        for p in library.projects where !p.isSample && p.keepsSettingsFile && !projectFilesAsking.contains(p.id) {
+        for p in library.projects where !p.isSample && p.keepsSettingsFile && !projectFilesAsking.contains(p.id) && (only == nil || p.id == only) {
             guard FileManager.default.fileExists(atPath: p.expandedPath) else { continue }
             let url = ProjectFile.url(for: p)
             do {

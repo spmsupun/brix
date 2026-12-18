@@ -12,6 +12,9 @@ final class AppStore {
         didSet {
             scheduleSave()
             if oldValue.notices != library.notices { updateDockBadge() }
+            if oldValue.projects.map({ [$0.id, $0.path, $0.parentID ?? "", $0.isSample ? "s" : ""] }) != library.projects.map({ [$0.id, $0.path, $0.parentID ?? "", $0.isSample ? "s" : ""] }) {
+                BrixIDEServer.shared.sync(store: self)
+            }
         }
     }
     var settings = AppSettings() {
@@ -19,6 +22,8 @@ final class AppStore {
             scheduleSave()
             if settings.appearance != oldValue.appearance || settings.density != oldValue.density
                 || settings.uiFont != oldValue.uiFont || settings.codeFont != oldValue.codeFont { applyAppearance() }
+            if settings.mcp.enabled != oldValue.mcp.enabled { BrixMCPServer.shared.sync(store: self) }
+            if settings.claudeIDE != oldValue.claudeIDE { BrixIDEServer.shared.sync(store: self) }
         }
     }
 
@@ -346,6 +351,8 @@ final class AppStore {
         WindowVisibility.shared.start { [weak self] v in self?.windowVisible = v }
         if !restoreDisabled { startGitHubPolling() }
         AgentDBGateway.shared.start(store: self)
+        BrixMCPServer.shared.sync(store: self)
+        BrixIDEServer.shared.sync(store: self)
         if !restoreDisabled { Task { @MainActor [weak self] in try? await Task.sleep(nanoseconds: 1_500_000_000); self?.offerRecovery(); self?.offerDevCopy() } }
         updateDockBadge()
     }
@@ -432,7 +439,7 @@ final class AppStore {
     /// Closes a confirmation and runs its action, or its onCancel for anything
     /// but a yes (a Cancel button, Esc, a dismissed alert). Each runs once: a
     /// confirmation already answered is ignored. The next one then shows.
-    func answerConfirmation(_ id: UUID, confirmed: Bool) {
+    func answerConfirmation(_ id: UUID, confirmed: Bool, always: Bool = false) {
         guard let i = confirmations.firstIndex(where: { $0.id == id }) else { return }
         let c = confirmations.remove(at: i)
         if i == 0, !confirmations.isEmpty {
@@ -443,7 +450,7 @@ final class AppStore {
                 if self?.confirmationGap == gap { self?.confirmationGap = nil }
             }
         }
-        if confirmed { c.action() } else { c.onCancel?() }
+        if always, let a = c.always { a() } else if confirmed { c.action() } else { c.onCancel?() }
     }
 
     /// Runs `action` directly for non-production resources; asks first otherwise.

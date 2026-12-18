@@ -110,6 +110,44 @@ final class FolderWatcherTests: XCTestCase {
         XCTAssertEqual(FolderWatcher.kind("/private/p/src/a.swift", root: root), true)
         XCTAssertNil(FolderWatcher.kind("/private/p/x.noindex/a", root: root))
     }
+
+    /// A real folder: adding, then deleting a file each reach the callback as a file change.
+    func testNewAndDeletedFilesFire() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fw-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var got: [Bool] = []
+        var step = expectation(description: "create")
+        let w = FolderWatcher(path: dir.path) { got.append($0); step.fulfill() }
+        XCTAssertNotNil(w)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        FileManager.default.createFile(atPath: dir.appendingPathComponent("new.txt").path, contents: Data("x".utf8))
+        wait(for: [step], timeout: 5)
+        step = expectation(description: "delete")
+        try FileManager.default.removeItem(at: dir.appendingPathComponent("new.txt"))
+        wait(for: [step], timeout: 5)
+        XCTAssertEqual(got, [true, true])
+        withExtendedLifetime(w) {}
+    }
+
+    /// Past the cap a folder is left unread (nil), unless it's open in the Explorer.
+    func testWalkPastCapReadsOnlyOpenFolders() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("walk-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for f in ["a/1", "a/2", "b/1", "c/1"] {
+            let u = dir.appendingPathComponent(f)
+            try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: u.path, contents: nil)
+        }
+        func kids(_ open: Set<String>) -> [String: Int?] {
+            var n = 0
+            let t = LiveFileService.walk(dir, rel: "", status: [:], open: open, cap: 2, count: &n)
+            return Dictionary(uniqueKeysWithValues: t.map { ($0.name, $0.children?.count) })
+        }
+        // The first folder listed is read; its two files pass the cap, so the rest aren't.
+        XCTAssertEqual(kids([]).values.filter { $0 == nil }.count, 2)
+        XCTAssertEqual(kids(["a", "b", "c"]), ["a": 2, "b": 1, "c": 1])
+    }
 }
 
 final class HostPingTests: XCTestCase {

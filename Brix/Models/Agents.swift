@@ -39,8 +39,11 @@ struct AgentConfig: Codable, Hashable, Identifiable {
 
     /// The command for a new session. Agents get resource names only, never secrets.
     /// `sessionID` names a new Claude Code conversation, or with `resume` continues one.
-    func launchCommand(resourceNames: [String], sessionID: String? = nil, resume: Bool = false, databases: Bool = false) -> String {
-        let base = command.trimmingCharacters(in: .whitespaces).isEmpty ? binary : command
+    /// `mcp`: the brix-mcp path, given while Brix's MCP server is on, so the agent
+    /// gets Brix's tools without the user adding the server to it.
+    func launchCommand(resourceNames: [String], sessionID: String? = nil, resume: Bool = false, databases: Bool = false, mcp: String? = nil) -> String {
+        var base = command.trimmingCharacters(in: .whitespaces).isEmpty ? binary : command
+        if let mcp { base += Self.mcpFlag(binary, mcp) }
         var out = base
         if resume, let id = sessionID, Self.isSafeID(id) {
             switch binary {
@@ -58,6 +61,20 @@ struct AgentConfig: Codable, Hashable, Identifiable {
             note += " To use its databases run `brix-db list`, `brix-db schema <name>` and `brix-db query <name> \"<sql>\"`; Brix applies each database's access rules and never gives you its password."
         }
         return out + " --append-system-prompt " + ProcessRunner.shellQuote(note)
+    }
+
+    /// Adds Brix's MCP server for this run only (nothing is written to the agent's
+    /// own settings). Agents without a known flag get nothing.
+    static func mcpFlag(_ binary: String, _ bridge: String) -> String {
+        switch binary {
+        case "claude":
+            guard let json = BrixMCPServer.json(["mcpServers": ["brix": ["command": bridge]]]) else { return "" }
+            return " --mcp-config " + ProcessRunner.shellQuote(String(decoding: json, as: UTF8.self))
+        case "codex":
+            let toml = bridge.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            return " -c " + ProcessRunner.shellQuote("mcp_servers.brix.command=\"\(toml)\"")
+        default: return ""
+        }
     }
 
     /// Session ids go into a shell command line, so only UUID-like ids are used.
