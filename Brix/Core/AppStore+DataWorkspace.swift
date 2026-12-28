@@ -58,6 +58,7 @@ extension AppStore {
     func loadTree(_ d: DatabaseConnection, force: Bool = false) {
         let ws = dataWorkspace
         guard force || schemaCache[d.id] == nil, !ws.loadingTrees.contains(d.id) else { return }
+        completionColumns = completionColumns.filter { !$0.key.hasPrefix(d.id + "|") }
         ws.loadingTrees.insert(d.id)
         Task {
             do {

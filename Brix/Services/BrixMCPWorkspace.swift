@@ -241,6 +241,38 @@ extension MCPTools {
                 "\(e.displayTitle.prefix(100)) [\(e.id)] · \(e.agent) · \(RelativeTime.ago(e.lastActivity))\(e.branch.map { " · \($0)" } ?? "")\(s.sessions.contains { $0.externalID == e.id && $0.isLive } ? " · open in Brix" : "")"
             })
         },
+        MCPTool(name: "search_agent_history", summary: "Find past Claude Code and Codex conversations in a project by what was said in them.",
+                params: [MCPParam(name: "project", about: "Project name or id"), MCPParam(name: "text", about: "Words to look for, as one phrase")]) { s, a in
+            try check(general(s), .read, scope: generalScope)
+            let p = try project(s, a), all = await history(p)
+            let (found, cut) = try await TranscriptSearch.run(try a.need("text"), in: all)
+            return (cut ? "Too many matches to read them all; some are missing. Search for something longer.\n\n" : "") + list("Conversations in \(p.name) that mention it", all.compactMap { e in
+                found[e.id].map { "\(e.displayTitle.prefix(100)) [\(e.id)] · \(e.agent) · \(RelativeTime.ago(e.lastActivity)) · \($0.count) match\($0.count == 1 ? "" : "es")\n  \($0.mine ? "User" : "Agent"): \($0.text)" }
+            })
+        },
+        MCPTool(name: "saved_prompts", summary: "The user's saved prompts, reusable in any project. Without action: list them. save adds one (or replaces the one with that name); delete removes one.",
+                params: [MCPParam(name: "action", about: "save or delete; leave out to list", required: false), MCPParam(name: "name", about: "The prompt's name", required: false),
+                         MCPParam(name: "text", about: "For save: the prompt", required: false)]) { s, a in
+            guard let action = (a.raw["action"] as? String)?.lowercased(), !action.isEmpty else {
+                try check(general(s), .read, scope: generalScope)
+                return list("Saved prompts", s.library.prompts.map { "\($0.name): \($0.text)" })
+            }
+            let name = try a.need("name"), i = s.library.prompts.firstIndex { $0.name.lowercased() == name.lowercased() }
+            switch action {
+            case "save":
+                let text = try a.need("text")
+                try await gate(s, general(s), i == nil ? .act : .destroy, scope: generalScope, i == nil ? "save the prompt “\(short(name))”" : "replace the prompt “\(short(name))”", detail: text)
+                if let i = s.library.prompts.firstIndex(where: { $0.name.lowercased() == name.lowercased() }) { s.library.prompts[i].text = text } else { s.library.prompts.append(SavedPrompt(name: name, text: text)) }
+                return "Saved."
+            case "delete":
+                guard let i else { throw MCPError("No saved prompt “\(name)”.") }
+                let id = s.library.prompts[i].id
+                try await gate(s, general(s), .destroy, scope: generalScope, "delete the prompt “\(short(name))”")
+                s.library.prompts.removeAll { $0.id == id }
+                return "Deleted."
+            default: throw MCPError("action is save or delete.")
+            }
+        },
         MCPTool(name: "agent_history_action", summary: "With a past conversation: resume (continue it in Brix), fork (Claude: a new conversation from its history), plan (read its plan), delete (moves the transcript to the Trash; asks).",
                 params: [MCPParam(name: "project", about: "Project name or id"), MCPParam(name: "conversation", about: "Conversation id from list_agent_history"),
                          MCPParam(name: "action", about: "resume, fork, plan, delete")]) { s, a in
@@ -324,8 +356,8 @@ extension MCPTools {
     // MARK: Git reads
 
     static let gitReadTools: [MCPTool] = [
-        MCPTool(name: "git_read", summary: "Read Git in a project: status, diff (of a changed file), log (paged), search (commits by message or author), commit (one commit's files), branches, suggest_message (for what's staged).",
-                params: [MCPParam(name: "project", about: "Project or repository name or id"), MCPParam(name: "what", about: "status, diff, log, search, commit, branches, suggest_message"),
+        MCPTool(name: "git_read", summary: "Read Git in a project: status, diff (of a changed file), log (paged), search (commits by message or author), commit (one commit's files), branches, stashes, conflicts, suggest_message (for what's staged).",
+                params: [MCPParam(name: "project", about: "Project or repository name or id"), MCPParam(name: "what", about: "status, diff, log, search, commit, branches, stashes, conflicts, suggest_message"),
                          MCPParam(name: "path", about: "For diff", required: false), MCPParam(name: "skip", about: "For log: commits to skip", required: false),
                          MCPParam(name: "query", about: "For search", required: false), MCPParam(name: "hash", about: "For commit", required: false)]) { s, a in
             try check(general(s), .read, scope: generalScope)
@@ -358,10 +390,71 @@ extension MCPTools {
                 return "\(c.hash)\n\(c.author) · \(c.date)\n\n\(c.message)\n\n" + list("Files", c.files.map { "\($0.status) \($0.path) +\($0.add) -\($0.del)" })
             case "branches":
                 return list("Branches", st.branches.map { "\($0.isCurrent ? "* " : "")\($0.name)\($0.isRemote ? " (remote)" : "")\($0.lastCommit.isEmpty ? "" : " · \($0.lastCommit)")" })
+            case "stashes":
+                return list("Stashes", st.stashes.map { "\($0.hash.prefix(10)) \($0.message) · \(RelativeTime.ago($0.date))" })
+            case "conflicts":
+                return (st.operation.map { "\($0.label).\n" } ?? "") + list("Files in conflict", st.changes.filter(\.conflict).map(\.path))
             case "suggest_message":
                 return await git.suggestMessage(p, staged: st.staged)
-            default: throw MCPError("what is status, diff, log, search, commit, branches or suggest_message.")
+            default: throw MCPError("what is status, diff, log, search, commit, branches, stashes, conflicts or suggest_message.")
             }
+        },
+        MCPTool(name: "git_merge", summary: "Merging, stashes and worktrees: merge a branch, resolve a conflicted file with one whole side, continue or abort a merge or rebase, stash changes, apply_stash, pop_stash, drop_stash, add_worktree (a folder with its own branch, added to Brix as a nested project) or remove_worktree. Aborting, resolving with one side, dropping and removing are confirmed by the user in Brix.",
+                params: [MCPParam(name: "project", about: "Project or repository name or id"), MCPParam(name: "action", about: "merge, resolve, continue, abort, stash, apply_stash, pop_stash, drop_stash, add_worktree or remove_worktree (project is the worktree then)"),
+                         MCPParam(name: "branch", about: "For merge and add_worktree", required: false), MCPParam(name: "path", about: "For resolve", required: false),
+                         MCPParam(name: "side", about: "For resolve: current or incoming", required: false), MCPParam(name: "message", about: "For stash: its name", required: false),
+                         MCPParam(name: "stash", about: "For the stash actions: its hash from git_read stashes", required: false)]) { s, a in
+            let p = try project(s, a), git = s.svc(p).git, action = try a.need("action").lowercased(), lvl = general(s)
+            func stash() async throws -> GitStash {
+                let h = try a.need("stash")
+                guard h.count >= 7, let x = try await git.status(p).stashes.first(where: { $0.hash.hasPrefix(h) }) else { throw MCPError("No stash \(h). Use git_read stashes.") }
+                return x
+            }
+            let state: GitRepoState
+            switch action {
+            case "merge":
+                let b = try a.need("branch")
+                try await gate(s, lvl, .act, scope: generalScope, "merge \(b) in \(p.name)")
+                state = try await git.merge(p, branch: b)
+            case "resolve":
+                let path = try a.need("path"), side = try a.need("side").lowercased()
+                guard side == "current" || side == "incoming" else { throw MCPError("side is current or incoming.") }
+                guard try await git.status(p).changes.contains(where: { $0.path == path && $0.conflict }) else { throw MCPError("\(path) isn't in conflict.") }
+                try await gate(s, lvl, .destroy, scope: generalScope, "keep the \(side) side of \(path) in \(p.name)")
+                state = try await git.resolve(p, path: path, side == "current" ? .current : .incoming)
+            case "continue":
+                try await gate(s, lvl, .act, scope: generalScope, "continue the merge or rebase in \(p.name)")
+                state = try await git.continueOperation(p)
+            case "abort":
+                try await gate(s, lvl, .destroy, scope: generalScope, "stop the merge or rebase in \(p.name)")
+                state = try await git.abortOperation(p)
+            case "stash":
+                try await gate(s, lvl, .act, scope: generalScope, "stash the changes in \(p.name)", detail: a.str("message") ?? "")
+                state = try await git.stash(p, message: a.str("message") ?? "")
+            case "apply_stash", "pop_stash":
+                let x = try await stash()
+                try await gate(s, lvl, .act, scope: generalScope, "bring back a stash in \(p.name)", detail: x.message)
+                state = try await git.applyStash(p, x, drop: action == "pop_stash")
+            case "drop_stash":
+                let x = try await stash()
+                try await gate(s, lvl, .destroy, scope: generalScope, "delete a stash in \(p.name)", detail: x.message)
+                state = try await git.dropStash(p, x)
+            case "add_worktree":
+                let b = try a.need("branch")
+                try await gate(s, lvl, .act, scope: generalScope, "make a worktree of \(p.name) for \(b)")
+                let w = try await s.createWorktree(p, branch: b)
+                return "Created \(w.name) [\(w.id)] at \(w.path). Start an agent there with this project id."
+            case "remove_worktree":
+                guard p.worktreeOf != nil else { throw MCPError("\(p.name) isn't a worktree made in Brix.") }
+                try check(lvl, .destroy, scope: generalScope)
+                try await s.askRemoveWorktree(p.id)
+                return "Asked the user in Brix to confirm deleting the worktree \(p.name)."
+            default: throw MCPError("Unknown action “\(action)”.")
+            }
+            s.setGit(p.id, state)
+            let left = state.changes.filter(\.conflict).map(\.path)
+            return left.isEmpty ? "Done. \(state.branch): \(state.changedFileCount) changed, \(state.stashes.count) stashed."
+                : "Stopped on conflicts\(state.operation.map { " (\($0.label.lowercased()))" } ?? ""). " + list("Settle these, stage them, then continue", left)
         },
         MCPTool(name: "delete_branch", summary: "Delete a local Git branch. The user confirms in Brix.",
                 params: [MCPParam(name: "project", about: "Project or repository name or id"), MCPParam(name: "branch", about: "Branch name")]) { s, a in
@@ -377,6 +470,63 @@ extension MCPTools {
     // MARK: GitHub
 
     static let githubTools: [MCPTool] = [
+        MCPTool(name: "pull_request", summary: "Change something on GitHub: create a pull request (pushes the branch first), read one (description and changed files), comment, approve, request_changes, merge, or rerun_failed CI jobs. Everything but read is confirmed by the user in Brix.",
+                params: [MCPParam(name: "project", about: "Project or repository name or id"), MCPParam(name: "action", about: "create, read, comment, approve, request_changes, merge or rerun_failed"),
+                         MCPParam(name: "number", about: "Pull request number; for rerun_failed the run id (the number at the end of its URL)", required: false),
+                         MCPParam(name: "title", about: "For create", required: false), MCPParam(name: "text", about: "Description for create, comment for a review", required: false),
+                         MCPParam(name: "base", about: "For create: branch to merge into (default: the default branch)", required: false), MCPParam(name: "draft", about: "For create: true or false", required: false),
+                         MCPParam(name: "method", about: "For merge: squash (default), merge or rebase", required: false)]) { s, a in
+            let what = try a.need("action").lowercased()
+            try check(general(s), what == "read" ? .read : .destroy, scope: generalScope)
+            if s.github[try project(s, a).id] == nil { await s.refreshGitHub(try project(s, a).id) }
+            let p = try project(s, a), text = a.str("text") ?? ""
+            func number() throws -> Int {
+                guard let n = a.int("number"), n > 0 else { throw MCPError("Give the number.") }
+                return n
+            }
+            let action: GitHubAction, title: String
+            var detail = text
+            switch what {
+            case "read":
+                let (d, files) = try await GitHub.detail(p, try number())
+                return clip("Into \(d.baseRefName) · \(d.mergeable.lowercased())\n\n\(d.body)\n\n" + files.map { f in
+                    "\(f.path) +\(f.add) -\(f.del)\n" + f.lines.map { ($0.kind == .add ? "+" : $0.kind == .del ? "-" : $0.kind == .hunk ? "" : " ") + $0.text }.joined(separator: "\n")
+                }.joined(separator: "\n\n"))
+            case "create":
+                let st = try await s.svc(p).git.status(p)
+                let name = try a.need("title"), base = a.str("base") ?? ""
+                action = .create(head: st.branch, base: base, title: name, body: text, draft: a.bool("draft") ?? false)
+                title = "push \(st.branch) and create a pull request in \(p.name)"
+                detail = "\(name)\(base.isEmpty ? "" : "\nInto \(base)")\n\n\(text)"
+            case "comment", "approve", "request_changes":
+                let n = try number()
+                if what != "approve", text.isEmpty { throw MCPError("Give the text.") }
+                var sha: String?
+                if what == "approve" {
+                    let (d, files) = try await GitHub.detail(p, n)
+                    sha = d.headRefOid
+                    detail = "\(files.count) files, +\(d.additions) -\(d.deletions), at \(d.headRefOid.prefix(8))" + (text.isEmpty ? "" : "\n\n\(text)")
+                }
+                action = .review(n, what == "comment" ? .comment : what == "approve" ? .approve : .requestChanges, text, sha: sha)
+                title = "\(what.replacingOccurrences(of: "_", with: " ")) on #\(n) in \(p.name)"
+            case "merge":
+                let n = try number()
+                guard let m = GitHubAction.Method(rawValue: a.str("method")?.lowercased() ?? "squash") else { throw MCPError("method is squash, merge or rebase.") }
+                let (d, files) = try await GitHub.detail(p, n)
+                action = .merge(n, m, sha: d.headRefOid)
+                title = "merge #\(n) into \(d.baseRefName) in \(p.name) (\(m.rawValue))"
+                detail = "\(files.count) files, +\(d.additions) -\(d.deletions), at \(d.headRefOid.prefix(8))"
+            case "rerun_failed":
+                action = .rerunFailed(try number())
+                title = "rerun the failed CI jobs of run \(try number()) in \(p.name)"
+            default: throw MCPError("action is create, read, comment, approve, request_changes, merge or rerun_failed.")
+            }
+            try await gate(s, general(s), .destroy, scope: generalScope, title, detail: detail)
+            defer { Task { await s.refreshGitHub(p.id) } }
+            if case .create(let head, _, _, _, _) = action { try await s.pushForPullRequest(p, head: head) }
+            let out = try await GitHub.act(p, action)
+            return "\(action.done).\(out.isEmpty ? "" : "\n" + clip(out, 4000))"
+        },
         MCPTool(name: "github", summary: "A project's GitHub pull requests and CI runs, read fresh through the GitHub CLI.", params: [MCPParam(name: "project", about: "Project name or id")]) { s, a in
             try check(general(s), .read, scope: generalScope)
             let p = try project(s, a)
@@ -456,6 +606,15 @@ extension MCPTools {
     }
 
     static let fileTools: [MCPTool] = [
+        MCPTool(name: "search_text", summary: "Find text in every file of a project (files Git ignores are left out), with line numbers.",
+                params: [MCPParam(name: "project", about: "Project or repository name or id"), MCPParam(name: "query", about: "Text to find"), MCPParam(name: "regex", about: "true for an extended regular expression", required: false),
+                         MCPParam(name: "match_case", about: "true or false (default)", required: false), MCPParam(name: "whole_word", about: "true or false (default)", required: false)]) { s, a in
+            try check(general(s), .read, scope: generalScope)
+            let p = try project(s, a)
+            guard !p.isSample else { throw MCPError("Sample projects have no files on disk.") }
+            let r = try await TextSearch.run(try a.need("query"), in: p.expandedPath, .init(matchCase: a.bool("match_case") ?? false, wholeWord: a.bool("whole_word") ?? false, regex: a.bool("regex") ?? false))
+            return (r.cut ? "Only the first \(r.total) matches (at most \(TextSearch.perFile) per file); there are more. Search for something longer to see the rest.\n\n" : "") + clip(r.files.isEmpty ? "No matches." : r.files.map { f in "\(f.path)\n" + f.matches.map { "  \($0.line): \($0.text)" }.joined(separator: "\n") }.joined(separator: "\n"))
+        },
         MCPTool(name: "list_files", summary: "A project's files and folders (Git status shown), from its root or a subfolder.",
                 params: [MCPParam(name: "project", about: "Project name or id"), MCPParam(name: "folder", about: "Subfolder (default: the root)", required: false),
                          MCPParam(name: "depth", about: "Levels, default 3", required: false)]) { s, a in
@@ -607,7 +766,7 @@ extension MCPTools {
             case "toggle_panel", "add_panel":
                 let k = try choice(name, PanelKind.self)
                 // Panels that connect somewhere (a server shell, a database) are opened with their own tools.
-                guard [.explorer, .sourceControl, .terminal, .agent, .inspector, .connections, .docker, .notes, .plan, .agentFiles, .api].contains(k) else {
+                guard [.explorer, .search, .sourceControl, .terminal, .agent, .inspector, .connections, .docker, .notes, .plan, .agentFiles, .api].contains(k) else {
                     throw MCPError("Open \(k.rawValue) with its own tool (open_server_shell, database_action, remote_files…).")
                 }
                 s.openProject(p.id)

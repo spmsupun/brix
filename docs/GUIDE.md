@@ -65,6 +65,12 @@ The toolbar can show plan usage for agents you choose. It reads files the CLIs a
 - **Codex:** the newest `rate_limits` entry in `~/.codex/sessions`.
 - **Claude Code:** `~/.claude/state/rate-limits.json`, which a Claude Code status line script can write from the `rate_limits` it receives. Without that file, no Claude usage is shown.
 
+⌘J goes to the next agent that's waiting for you. A permission notice from macOS has Allow and Deny when the whole request fits in it, and a finished agent's notice takes a reply. In the Claude chat view the next prompt Claude suggests shows in grey; Tab accepts it.
+
+**Saved prompts** (the bookmark button in the message box, or ⌘K) are reusable in every project.
+
+**An agent on its own branch** (a project's right-click menu, or ⌘K) works in a Git worktree: a separate folder beside the repository, `<name>.worktrees/<branch>`, so it never touches the files you have open. Files Git ignores, such as `.env` and `node_modules`, aren't in it. The worktree shows under its project, where you merge it back or delete it. Deleting counts everything not committed in it first, and stops if something changed while you were asked.
+
 ## Tiled centre
 
 In the Agent layout the centre is a tiled area: split any pane right or down, at any size, with Chrome-style tabs in every pane. Any tab kind can go in any pane: terminals, agents, open files, Explorer, Source Control, Plan, Agent Files, Inspector, Docker, database panels, notes and logs.
@@ -122,6 +128,7 @@ Clicking a project in the sidebar opens its overview; double-click opens the wor
 - Drag projects to reorder them (pinned projects stay on top). Drag servers or databases inside a project group to reorder them everywhere.
 - A folder holding several git repositories (a monorepo's frontend, backend…) shows them nested under it as projects of their own, each with its branch, changes and agents; the parent's overview lists them and merges their commits. Nested repositories don't get a `brix.json` unless you turn it on.
 - Hosts show their operating system's logo (read from `/etc/os-release` the first time Brix connects; before that, guessed from cloud login names such as `ubuntu` or `ec2-user`) and databases their product's logo (from the server version on first connect). Logos are from [Simple Icons](https://simpleicons.org) (CC0) and are used everywhere a host or database appears.
+- Drag a session to change its place under its project.
 - Clicking a project selects only the project; a session row is highlighted only while its workspace shows it.
 
 ## SSH file explorer
@@ -131,6 +138,19 @@ Browse Files on a host (sidebar, SSH screen, or a project's linked host) lists t
 ## Editing files
 
 Text files open in Brix. A project file opens as a tab in the tiled centre, alongside agents and terminals, with the same tabs; the Code and Focus layouts use the tiled centre too. Project files are editable in place (⌘S saves, ⌥⌘S saves all, an unsaved file shows a dot on its tab), and files outside projects (agent instructions, compose files, server files) open in Brix's own editor window.
+
+## Search and preview
+
+- ⌘F finds in the file, terminal or table in front. ⇧⌘F finds text in every file of the project, skipping what Git ignores; the list refreshes as files change and says when there are more matches than it shows.
+- The sessions list on a project's overview searches what you and the agent said in past Claude Code and Codex conversations, not tool output.
+- The Preview panel (the globe) opens the dev server your terminals started, at phone, tablet or full width, and sends a picture of the page to the agent.
+- Brix → Install "brix" Command adds `brix`: `brix .` opens the current folder as a project, `brix file.txt` opens a file.
+
+## Git
+
+- Stage, unstage or discard a whole file, a block, or only the lines you select in the diff.
+- Stash changes with a name and bring them back, or keep the stash.
+- A merge, pull or stash that stops on conflicts lists the files; each conflict shows both sides with Keep Current, Keep Incoming and Keep Both. Continue finishes the merge or rebase, Stop puts everything back.
 
 ## Databases and Docker
 
@@ -144,6 +164,8 @@ The connection form lists PostgreSQL, MySQL, MariaDB, SQLite, CockroachDB, Times
 ## GitHub
 
 Settings → Accounts shows whether the GitHub CLI (`gh`) is installed and signed in, with buttons to install, sign in or out (in a terminal). Brix reads pull requests and workflow runs through that sign-in and stores no token. GitHub data refreshes in the background every minute (every 15 seconds while a pipeline runs, and only while a Brix window is visible). A running pipeline shows on the project's sidebar row, its overview header, its Home tower and in "Since your last visit"; failed pipelines show there too. A folder of repositories shows its repositories' pull requests and pipelines together, and projects without a GitHub remote show no GitHub card. With several GitHub accounts signed in to gh (`gh auth login` again adds one), each project uses the account that can see its repository: Brix tries them in turn and remembers the one that worked, or you pick one in Project Settings → General. The chosen account's token is fetched from gh for each call and never saved by Brix.
+
+Pull requests can be made (the branch is pushed first), read with their diff, commented on, approved and merged in Brix, and failed pipelines rerun. Approving and merging are for the commit you were shown: if the branch got new commits since, nothing happens and Brix says so.
 
 ## Importing connections
 
@@ -196,10 +218,12 @@ design/           The design source of truth (tokens and artboards)
 |---|---|
 | ⌘K | Command palette (⇥ scopes to the project, ⌘↩ opens in a split) |
 | ⌘1 to ⌘7 | Overview, Projects, Terminals, Git, Databases, Docker, SSH |
-| ⌘O | Open project |
+| ⌘O / ⇧⌘N | Open project / new project |
+| ⌘J | Next agent waiting for you |
 | ⌘T / ⌥⌘T | New terminal / new agent session |
 | ⌘D / ⇧⌘D | Split right / down |
 | ⌘P | Go to file |
+| ⌘F / ⇧⌘F | Find / find in project |
 | ⌘W, middle click | Close tab |
 | ⌃Tab | Next tab |
 | ⌃⌘S | Toggle sidebar |
@@ -209,7 +233,9 @@ design/           The design source of truth (tokens and artboards)
 | ⌃⌘1 to ⌃⌘4 | Code, Agent, Review, Focus layouts |
 | ⇧⌘[ / ⇧⌘] | Previous / next open project |
 | ⌘↩ | Commit / run query |
-| ⌘, | Customize (theme, density, layouts, agents) |
+| ⌘, | Customize (theme, text size, density, layouts, agents, shortcuts) |
+
+Change any of them in Settings → Shortcuts, except the ⌘ number and ⌃⌘ number keys.
 
 ## Development aids
 

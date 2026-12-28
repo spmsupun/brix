@@ -142,6 +142,9 @@ extension AppStore {
         p.parentID.flatMap(project).map { "\($0.name) › \(p.name)" } ?? p.name
     }
 
+    /// The repositories in a project's folder, without worktrees (more copies of the same one).
+    func repositories(of id: ProjectID) -> [Project] { children(of: id).filter { $0.worktreeOf == nil } }
+
     func children(of id: ProjectID) -> [Project] {
         library.projects.filter { $0.parentID == id }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
@@ -169,7 +172,7 @@ extension AppStore {
         let path = (p.expandedPath as NSString).standardizingPath
         // Its nested repositories go with it; one removed on its own stays removed
         // (until the parent goes, so re-adding the folder finds them all again).
-        for c in library.projects where c.parentID == id { removeProject(c.id, withParent: true) }
+        for c in library.projects where c.parentID == id || c.worktreeOf == id { removeProject(c.id, withParent: true) }
         if p.parentID == nil {
             library.dismissedRepos = library.dismissedRepos.filter { !$0.hasPrefix(path + "/") }
         } else if !withParent, p.parentID.flatMap(project) != nil {

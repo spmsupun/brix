@@ -140,7 +140,7 @@ private struct GeneralSettings: View {
                             .font(Typo.ui(11.5)).foregroundStyle(Theme.text3)
                     }
                 }
-                } else if !store.children(of: project.id).isEmpty {
+                } else if !store.repositories(of: project.id).isEmpty {
                     Text("GitHub is set per repository: open one of \(project.name)'s repositories to change its repository or account.")
                         .font(Typo.ui(11.5)).foregroundStyle(Theme.text3).fixedSize(horizontal: false, vertical: true)
                 }

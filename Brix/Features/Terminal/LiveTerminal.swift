@@ -42,6 +42,27 @@ final class BrixTerminalView: LocalProcessTerminalView {
 
     deinit { idleTimer?.invalidate() }
 
+    /// Ctrl-Return: macOS binds it to "show context menu", which SwiftTerm falls
+    /// through to. Send the key instead: Claude Code takes it as "send queued now".
+    @available(macOS 15.0, *)
+    override func showContextMenuForSelection(_ sender: Any?) {
+        guard let e = NSApp.currentEvent, e.type == .keyDown, e.keyCode == 36 || e.keyCode == 76,
+              e.modifierFlags.intersection([.command, .option, .shift, .control]) == .control else { return super.showContextMenuForSelection(sender) }
+        // The kitty keyboard code when a program asked for it, else Return as other terminals send.
+        send(txt: keyboardEnhancementFlags.isEmpty ? "\r" : "\u{1b}[13;5u")
+    }
+
+    /// SwiftTerm's find bar is at least 400 pt wide and pushed a narrower pane's terminal
+    /// out past its edges. Let its field shrink, and the bar never size the terminal.
+    override func performTextFinderAction(_ sender: Any?) {
+        super.performTextFinderAction(sender)
+        guard let bar = subviews.first(where: { $0 is NSVisualEffectView }) else { return }
+        for case let field as NSSearchField in bar.subviews.flatMap(\.subviews) {
+            field.constraints.first { $0.firstAttribute == .width && $0.relation == .greaterThanOrEqual && $0.constant == 200 }?.constant = 70
+        }
+        constraints.filter { $0.firstItem === bar && $0.firstAttribute == .leading }.forEach { $0.isActive = false }
+    }
+
     // MARK: Context menu
 
     /// Right-click always opens Brix's menu, even while a program (an agent, vim)
@@ -160,14 +181,16 @@ final class BrixTerminalView: LocalProcessTerminalView {
     override func setFrameSize(_ newSize: NSSize) {
         let grew = newSize != frame.size
         super.setFrameSize(newSize)
-        if grew { needsDisplay = true }
+        if grew { needsDisplay = true; screenChanged = true }
     }
 
     private func outputArrived() {
         outputPending.withLock { $0 = false }
         lastData = Date()
+        screenChanged = true
         // An agent's state is read from its screen: now, rather than on the next tick.
-        if isAgent { checkIdle(); return }
+        // One already working redraws several times a second; the tick is enough for it.
+        if isAgent { if agentState != .running { checkIdle() }; return }
         // Local shells are tracked by their foreground process in checkIdle.
         if idle, foregroundCommand() == nil {
             idle = false
@@ -187,13 +210,30 @@ final class BrixTerminalView: LocalProcessTerminalView {
         // turn shows "esc to interrupt" or a spinner word ("Cogitating…"), and a
         // question shows a choice list ("Do you want to…", "❯ 1. Yes").
         if isAgent {
-            let screen = visibleScreen()
-            if Self.screenShowsWork(screen) { lastWorkHint = Date() }
+            if screenChanged {
+                screenChanged = false
+                let screen = visibleScreen()
+                read = (screen, Self.screenShowsWork(screen), Self.screenAsksInput(screen))
+            }
+            if !queued.isEmpty, !told, Date().timeIntervalSince(queuedAt) > 10 {
+                told = true
+                store?.toast(.info, "Your prompt is waiting", detail: read.asks ? "The agent asks something first. The prompt is sent once you answer." : "It's sent once the agent has started.", session: sessionID)
+            }
+            // Nothing drawn yet: it's still starting, which says nothing about its state.
+            guard !read.text.isEmpty else { return }
+            if drawn == nil { drawn = Date() }
+            // Not into a question it opened with ("Do you trust this folder?").
+            // A question can come just after its greeting, so not in the first second.
+            if !ready, !read.asks, readsInput, let drawn, Date().timeIntervalSince(drawn) >= 1 {
+                ready = true
+                if !queued.isEmpty { send(txt: queued); queued = "" }
+            }
+            if read.work { lastWorkHint = Date() }
             let working = Date().timeIntervalSince(lastWorkHint) < 2.5
-            let state: SessionState = working ? .running : Self.screenAsksInput(screen) ? .needsInput : .idle
+            let state: SessionState = working ? .running : read.asks ? .needsInput : .idle
             if state != agentState {
                 agentState = state
-                let asked = state == .needsInput ? Self.askedQuestion(screen.components(separatedBy: "\n")) : nil
+                let asked = state == .needsInput ? Self.askedQuestion(read.text.components(separatedBy: "\n")) : nil
                 store?.liveActivity(sessionID, lastLines: recentLines, exited: nil, asked: asked)
                 store?.liveAgentState(sessionID, state)
             }
@@ -245,6 +285,42 @@ final class BrixTerminalView: LocalProcessTerminalView {
 
     private var isAgent: Bool { store?.session(sessionID)?.kind == .agent }
     private var agentState: SessionState?
+    /// The agent has started: its screen is up and it reads its input.
+    private var ready = false
+    private var drawn: Date?
+    /// Typed before it was ready.
+    private var queued = "", queuedAt = Date.distantPast, told = false
+    private(set) var ended = false
+
+    /// Text for the program. An agent that is still starting gets it once it's ready: until
+    /// then the terminal keeps only the first 1024 bytes of a line. A question on its screen is
+    /// answered right away, unless this is a prompt (`first`), which isn't an answer.
+    func type(_ text: String, first: Bool = false) {
+        if ended { notSent(text); return }
+        guard isAgent, !ready, first || agentState != .needsInput else { send(txt: text); return }
+        if queued.isEmpty { (queuedAt, told) = (Date(), false) }
+        queued += text
+    }
+
+    private func notSent(_ text: String) {
+        let plain = text.replacingOccurrences(of: "\u{1B}[200~", with: "").replacingOccurrences(of: "\u{1B}[201~", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(plain, forType: .string)
+        store?.toast(.error, "Your prompt wasn't sent", detail: "The program here has stopped. The text is on the clipboard.", session: sessionID)
+    }
+
+    /// Agents with a screen of their own take their terminal out of line mode. One that never
+    /// does counts after 10 s, but not while it hides what's typed (a password).
+    private var readsInput: Bool {
+        var t = termios()
+        guard process.childfd >= 0, tcgetattr(process.childfd, &t) == 0 else { return true }
+        if t.c_lflag & tcflag_t(ICANON) == 0 { return true }
+        return t.c_lflag & tcflag_t(ECHO) != 0 && Date().timeIntervalSince(drawn ?? Date()) > 10
+    }
+    /// The agent's screen when last read, and whether it printed (or was resized) since:
+    /// a screen that hasn't changed isn't read again.
+    private var read = (text: "", work: false, asks: false)
+    private var screenChanged = true
     private var lastWorkHint = Date.distantPast
 
     /// A prompt was just sent: count as working until the agent's own hint shows.
@@ -321,6 +397,28 @@ final class BrixTerminalView: LocalProcessTerminalView {
         return text.isEmpty ? nil : text
     }
 
+    /// A permission prompt on screen: everything from the rule above it down to its
+    /// question. nil for other questions, when "Yes" isn't the highlighted choice, or
+    /// when its top has scrolled off (a yes should never be given to half a command).
+    static func permissionPrompt(_ lines: [String]) -> String? {
+        guard let menu = lines.lastIndex(where: { $0.range(of: #"^[\s│┃]*[❯›>]\s*1\.\s*Yes\b"#, options: .regularExpression) != nil }) else { return nil }
+        // The prompt's own rule starts in the first column; what it shows is indented or
+        // inside the box, so a rule within the command isn't taken for the top.
+        let rule = { (l: String) -> Bool in
+            let t = l.filter { !$0.isWhitespace }
+            return l.first?.isWhitespace == false && t.count > 3 && t.allSatisfy { "─━═╭╮╰╯┌┐└┘".contains($0) }
+        }
+        guard let top = lines[..<menu].lastIndex(where: rule) else { return nil }
+        let frame = CharacterSet.whitespaces.union(CharacterSet(charactersIn: "│┃"))
+        let text = lines[(top + 1)..<menu].map { $0.trimmingCharacters(in: frame) }.filter { !$0.isEmpty }
+        return text.isEmpty ? nil : text.joined(separator: "\n")
+    }
+
+    /// Read from the screen as it is now.
+    func permissionOnScreen() -> String? {
+        Self.permissionPrompt(terminalContentSnapshot(region: .history(maximumScrollbackRows: -1))?.rows.map(\.text) ?? [])
+    }
+
     /// The question above a choice list ("Do you want to proceed?"), so a notice reads
     /// as the question instead of the list's last option.
     static func askedQuestion(_ lines: [String]) -> String? {
@@ -340,6 +438,8 @@ final class BrixTerminalView: LocalProcessTerminalView {
 
     func terminated(_ exitCode: Int32?) {
         idleTimer?.invalidate()
+        ended = true
+        if !queued.isEmpty { notSent(queued); queued = "" }
         store?.liveActivity(sessionID, lastLines: recentLines, exited: exitCode ?? -1)
         feed(text: "\r\n\u{1B}[2m[process exited\(exitCode.map { " with code \($0)" } ?? "")]\u{1B}[0m\r\n")
     }
@@ -362,6 +462,43 @@ final class DelegateRelay: LocalProcessTerminalViewDelegate {
     func processFailedToStart(source: TerminalView, error: LocalProcessError) { owner?.failedToStart(error) }
 }
 
+/// Starts the sessions restored at launch one at a time, the ones on screen first.
+/// Every agent brings its own MCP servers, and starting them all at once left the
+/// Mac without CPU for a minute (Brix froze for 45 s right after a restart).
+@MainActor
+final class LaunchGate {
+    static let shared = LaunchGate()
+    private var waiting: [(id: String, start: () -> Void)] = []
+    private(set) var holding = false
+    var gap: UInt64 = 1_500_000_000
+
+    /// Processes asked for inside `body` queue up instead of starting.
+    func hold(_ body: () -> Void) {
+        holding = true
+        body()
+        holding = false
+        guard !waiting.isEmpty else { return }
+        Task {
+            while !waiting.isEmpty {
+                try? await Task.sleep(nanoseconds: gap)
+                if !waiting.isEmpty { waiting.removeFirst().start() }
+            }
+        }
+    }
+
+    func run(_ id: String, _ start: @escaping () -> Void) {
+        if holding { waiting.append((id, start)) } else { start() }
+    }
+
+    /// It came on screen, or something is being sent to it.
+    func startNow(_ id: String) {
+        guard let i = waiting.firstIndex(where: { $0.id == id }) else { return }
+        waiting.remove(at: i).start()
+    }
+
+    func drop(_ id: String) { waiting.removeAll { $0.id == id } }
+}
+
 /// Owns live terminal views so they survive re-docking and SwiftUI re-renders.
 @MainActor
 final class TerminalRegistry {
@@ -377,15 +514,19 @@ final class TerminalRegistry {
         environment["TERM_PROGRAM"] = "Brix"
         environment.removeValue(forKey: "GIT_TERMINAL_PROMPT")
         let dir = FileManager.default.fileExists(atPath: cwd) ? cwd : NSHomeDirectory()
-        // forkpty passes every open descriptor on; see ProcessRunner.spawnLock.
-        ProcessRunner.spawnLock.withLock {
-            ProcessRunner.markAllCloseOnExec()
-            view.startProcess(executable: argv[0], args: Array(argv.dropFirst()),
-                              environment: environment.map { "\($0.key)=\($0.value)" }, execName: nil, currentDirectory: dir)
+        LaunchGate.shared.run(sessionID) {
+            // forkpty passes every open descriptor on; see ProcessRunner.spawnLock.
+            ProcessRunner.spawnLock.withLock {
+                ProcessRunner.markAllCloseOnExec()
+                view.startProcess(executable: argv[0], args: Array(argv.dropFirst()),
+                                  environment: environment.map { "\($0.key)=\($0.value)" }, execName: nil, currentDirectory: dir)
+            }
         }
     }
 
     func view(_ id: String) -> BrixTerminalView? { views[id] }
+    /// Its program has exited; the terminal only shows what it printed.
+    func ended(_ id: String) -> Bool { views[id]?.ended == true }
     /// The process the terminal started (the shell, or the agent run directly).
     func pid(_ id: String) -> pid_t? { views[id].map { $0.process.shellPid }.flatMap { $0 > 0 ? $0 : nil } }
 
@@ -398,7 +539,14 @@ final class TerminalRegistry {
     }
 
     func send(_ id: String, text: String) {
+        LaunchGate.shared.startNow(id)
         views[id]?.send(txt: text)
+    }
+
+    /// A prompt, held until an agent that is still starting can read it.
+    func type(_ id: String, text: String, first: Bool = false) {
+        LaunchGate.shared.startNow(id)
+        views[id]?.type(text, first: first)
     }
 
     func clear(_ id: String) {
@@ -446,6 +594,7 @@ final class TerminalRegistry {
     }
 
     func stop(_ id: String) {
+        LaunchGate.shared.drop(id)
         places[id] = nil
         if let v = views.removeValue(forKey: id) {
             v.hangUp()
@@ -509,6 +658,7 @@ struct LiveTerminalSurface: NSViewRepresentable {
         container.sessionID = sessionID
         TerminalRegistry.shared.register(container, for: sessionID)
         guard let term = TerminalRegistry.shared.view(sessionID) else { return }
+        LaunchGate.shared.startNow(sessionID)
         if term.superview !== container {
             term.removeFromSuperview()
             term.translatesAutoresizingMaskIntoConstraints = false

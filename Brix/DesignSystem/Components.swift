@@ -48,7 +48,7 @@ extension View {
 
     /// Tooltip with a shortcut hint, e.g. help("New terminal", "⌘T").
     func tip(_ text: String, _ shortcut: String? = nil) -> some View {
-        help(shortcut.map { "\(text)  \($0)" } ?? text)
+        help(shortcut.map { "\(text)  \(Keys.shown($0))" } ?? text)
     }
 }
 
@@ -311,19 +311,22 @@ struct ProjectMark: View {
 /// Project icon images, loaded once per path and again when the file changes.
 @MainActor
 enum ProjectIcons {
-    private static var cache: [String: (modified: Date?, image: NSImage)] = [:]
+    private static var cache: [String: (modified: Date?, image: NSImage?, checked: Date)] = [:]
 
     static func path(for p: Project) -> String? {
         guard let raw = p.iconPath, !raw.isEmpty else { return nil }
-        return raw.hasPrefix("/") || raw.hasPrefix("~") ? (raw as NSString).expandingTildeInPath : p.url.appendingPathComponent(raw).path
+        return raw.hasPrefix("/") || raw.hasPrefix("~") ? (raw as NSString).expandingTildeInPath : p.url.appendingPathComponent(raw, isDirectory: false).path
     }
 
     static func image(for p: Project) -> NSImage? {
         guard let path = path(for: p) else { return nil }
+        // Drawn with every row and toolbar update: the disk is asked at most every 5 s.
+        let now = Date()
+        if let c = cache[path], now.timeIntervalSince(c.checked) < 5 { return c.image }
         let modified = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
-        if let c = cache[path], c.modified == modified { return c.image }
-        guard let img = NSImage(contentsOfFile: path) else { cache[path] = nil; return nil }
-        cache[path] = (modified, img)
+        let known = cache[path].flatMap { $0.image != nil && $0.modified == modified ? $0.image : nil }
+        let img = known ?? NSImage(contentsOfFile: path)
+        cache[path] = (modified, img, now)
         return img
     }
 
@@ -355,7 +358,7 @@ struct KindBadge: View {
 struct KeyCap: View {
     let text: String
     var body: some View {
-        Text(text)
+        Text(Keys.shown(text))
             .font(Typo.ui(10.5, .medium))
             .foregroundStyle(Theme.text3)
             .padding(.horizontal, 6)

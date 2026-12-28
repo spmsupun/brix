@@ -9,6 +9,13 @@ struct BrixApp: App {
     @MainActor private static let sharedStore = AppStore()
     @State private var store = BrixApp.sharedStore
 
+    init() {
+        // macOS's own window restore can hold the window back for good (after a crash, or
+        // a quit with the window closed), and saved sessions only return once it shows.
+        // Brix restores its sessions and layout itself; the window's size is kept apart.
+        UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true])
+    }
+
     var body: some Scene {
         // One window only: terminals and agents are single views that live in one
         // place at a time, so a second window (a WindowGroup opens one on Dock
@@ -26,6 +33,8 @@ struct BrixApp: App {
                     // The store is made before NSApp exists, so its own badge at launch is lost.
                     store.updateDockBadge()
                     store.restoreSessionsAtLaunch()
+                    AppDelegate.waiting.forEach(store.openFromOutside)
+                    AppDelegate.waiting = []
                     DebugSnapshot.run(store: store)
                     AppUpdater.shared.start(store: store)
                     // Launch timing: writes the time the first window appeared, then quits.
@@ -35,6 +44,7 @@ struct BrixApp: App {
                     }
                 }
         }
+        .shownAtLaunch()
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1480, height: 920)
         .commands { BrixCommands(store: store) }
@@ -46,6 +56,14 @@ struct BrixApp: App {
                 .frame(width: 980, height: 720)
                 .themed(store.settings)
         }
+    }
+}
+
+private extension Scene {
+    /// Quitting with the window closed made macOS start Brix without one next time,
+    /// and saved sessions only come back once it appears.
+    func shownAtLaunch() -> some Scene {
+        if #available(macOS 15.0, *) { return defaultLaunchBehavior(.presented).restorationBehavior(.disabled) } else { return self }
     }
 }
 
@@ -62,6 +80,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The close button hides the window; terminals and agents keep running and
     /// clicking the Dock icon brings it back. ⌘Q quits.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// Folders and files opened before the window was up.
+    @MainActor static var waiting: [URL] = []
+
+    /// `brix .` in a terminal, a folder dropped on the Dock icon, or Open With.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        MainActor.assumeIsolated {
+            guard let store else { Self.waiting += urls; return }
+            urls.forEach(store.openFromOutside)
+        }
+    }
 
     /// Shows the main window even when its close button hid it, and activates Brix.
     @MainActor

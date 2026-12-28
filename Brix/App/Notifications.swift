@@ -2,6 +2,15 @@ import Foundation
 @preconcurrency import UserNotifications
 import AppKit
 
+/// What a notification lets you do without opening Brix.
+enum NoticeAnswer: Equatable {
+    case none
+    /// Allow or Deny the request named by `key`.
+    case permission(key: String)
+    /// Type the agent's next message.
+    case reply
+}
+
 /// macOS notifications for agent sessions that finish or need input.
 final class AgentNotifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = AgentNotifier()
@@ -15,11 +24,21 @@ final class AgentNotifier: NSObject, UNUserNotificationCenterDelegate {
     func install(store: AppStore? = nil) {
         if let store { self.store = store }
         center?.delegate = self
+        let allow = UNNotificationAction(identifier: "allow", title: "Allow", options: .authenticationRequired)
+        let deny = UNNotificationAction(identifier: "deny", title: "Deny", options: .destructive)
+        let reply = UNTextInputNotificationAction(identifier: "reply", title: "Reply", options: .authenticationRequired, textInputButtonTitle: "Send", textInputPlaceholder: "Next message")
+        center?.setNotificationCategories([
+            UNNotificationCategory(identifier: "permission", actions: [allow, deny], intentIdentifiers: []),
+            UNNotificationCategory(identifier: "reply", actions: [reply], intentIdentifiers: []),
+        ])
     }
+
+    /// Allow is only offered when the notification has room for the whole request.
+    static func fits(_ text: String) -> Bool { text.count <= 300 && text.filter { $0 == "\n" }.count < 8 }
 
     /// Asks for permission on first use only.
     @MainActor
-    func notify(title: String, body: String, sessionID: String, sound: Bool, store: AppStore) {
+    func notify(title: String, body: String, sessionID: String, answer: NoticeAnswer = .none, sound: Bool, store: AppStore) {
         self.store = store
         // You're already looking at this session: nothing to tell you.
         if store.isWatching(sessionID) { PerfMonitor.shared.note("notify skipped, watching \(sessionID)"); return }
@@ -34,6 +53,13 @@ final class AgentNotifier: NSObject, UNUserNotificationCenterDelegate {
             content.title = title
             content.body = body
             content.userInfo = ["session": sessionID]
+            switch answer {
+            case .permission(let key) where Self.fits(body):
+                content.categoryIdentifier = "permission"
+                content.userInfo["ask"] = key
+            case .reply: content.categoryIdentifier = "reply"
+            default: break
+            }
             // No macOS sound: Brix plays its own below, so there's one sound even
             // when macOS has Brix's banners or sounds turned off.
             // One per session: a newer one replaces the session's last in Notification Center.
@@ -121,12 +147,38 @@ final class AgentNotifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
-        let id = response.notification.request.content.userInfo["session"] as? String
+        let info = response.notification.request.content.userInfo
+        let id = info["session"] as? String, ask = info["ask"] as? String
+        let action = response.actionIdentifier, typed = (response as? UNTextInputNotificationResponse)?.userText
         Task { @MainActor in
+            if let id, let store = self.store, self.answer(id, action, ask: ask, typed: typed, store: store) { completionHandler(); return }
             AppDelegate.bringToFront()
             if let id { self.store?.reveal(session: id) }
             completionHandler()
         }
+    }
+
+    /// Runs a notification's button. False opens the session instead: a plain click,
+    /// or an answer that no longer fits what the agent is doing.
+    @MainActor
+    func answer(_ id: String, _ action: String, ask: String?, typed: String?, store: AppStore) -> Bool {
+        switch action {
+        case "allow", "deny":
+            if let ask, store.answerPermission(id, key: ask, allow: action == "allow") { return true }
+            store.toast(.info, "That request is no longer waiting", detail: "Nothing was sent.", session: id)
+        case "reply":
+            guard let text = typed?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return false }
+            // Typed into a terminal that's now showing a choice list, it would pick a choice.
+            if let s = store.session(id), s.state == .idle || (s.isChat && s.state != .finished && s.state != .failed) {
+                store.sendInput(id, text)
+                store.markSeen(id, opened: true)
+                return true
+            }
+            store.copyToPasteboard(text, label: "message")
+            store.toast(.info, "Your reply wasn't sent", detail: "The agent isn't at its prompt any more. The text is on the clipboard.", session: id)
+        default: break
+        }
+        return false
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {

@@ -21,7 +21,8 @@ final class AppStore {
         didSet {
             scheduleSave()
             if settings.appearance != oldValue.appearance || settings.density != oldValue.density
-                || settings.uiFont != oldValue.uiFont || settings.codeFont != oldValue.codeFont { applyAppearance() }
+                || settings.uiFont != oldValue.uiFont || settings.codeFont != oldValue.codeFont
+                || settings.textSize != oldValue.textSize || settings.shortcuts != oldValue.shortcuts { applyAppearance() }
             if settings.mcp.enabled != oldValue.mcp.enabled { BrixMCPServer.shared.sync(store: self) }
             if settings.claudeIDE != oldValue.claudeIDE { BrixIDEServer.shared.sync(store: self) }
         }
@@ -110,6 +111,8 @@ final class AppStore {
     var terminalTree = PaneTree() { didSet { if route == .terminals { noteNavigation() } } }
     /// Schemas loaded by the database browser, used by ⌘K.
     var schemaCache: [ResourceID: DBSchemaTree] = [:]
+    /// Columns of the tables named in a console, read once each: "connection|schema.table".
+    @ObservationIgnored var completionColumns: [String: [DBColumn]] = [:]
     /// The Databases screen: tabs, consoles and staged edits.
     @ObservationIgnored let dataWorkspace = DataWorkspace()
     var draggingPanel: String?
@@ -325,7 +328,8 @@ final class AppStore {
     /// NSApp.appearance, and every `Typo` font reads UIScale.
     func applyAppearance() {
         NSApp?.appearance = settings.appearance.nsAppearance
-        UIScale.shared.bump = settings.density.textBump
+        UIScale.shared.bump = settings.density.textBump + settings.textSize.bump
+        UIScale.shared.keys = settings.shortcuts
         UIScale.shared.design = settings.uiFont.design
         UIScale.shared.family = settings.uiFont.family
         UIScale.shared.codeFamily = settings.codeFont
@@ -342,7 +346,7 @@ final class AppStore {
             for (k, v) in MockData.dbStatus where library.databases.contains(where: { $0.id == k }) { dbStatus[k] = v }
             for (k, v) in MockData.metrics where library.hosts.contains(where: { $0.id == k }) { hostMetrics[k] = v }
         }
-        for p in library.projects { refreshGit(p.id) }
+        refreshAllGit()
         // Repositories added inside existing projects since last time.
         if !restoreDisabled {
             Task { for p in library.projects where p.parentID == nil && !p.isSample { await discoverSubProjects(p.id) } }

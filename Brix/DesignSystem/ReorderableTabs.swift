@@ -89,7 +89,8 @@ private struct ReorderableTab: ViewModifier {
         if state.id != id { state.id = id; state.target = order.firstIndex(of: id) }
         state.translation = v.translation.width
         guard let f = state.frames[id] else { return }
-        let center = f.midX + clamped
+        // Where the pointer took it, not where it stops (see ReorderableRow).
+        let center = f.midX + state.translation
         let others = order.filter { $0 != id }
         let k = others.filter { (state.frames[$0]?.midX ?? .infinity) < center }.count
         if k != state.target { state.target = k }
@@ -181,15 +182,22 @@ private struct ReorderableRow: ViewModifier {
     }
 
     private func changed(_ v: DragGesture.Value) {
-        if state.id != key { state.list = list; state.id = key; state.target = order.firstIndex(of: id) }
+        if state.id != key {
+            // Rows nest (a session inside its project): the innermost row under the
+            // pointer takes the drag, whichever of the two gestures reports first.
+            if let other = state.id, let theirs = state.frames[other], let mine = frame(id), mine.height >= theirs.height { return }
+            state.list = list; state.id = key; state.target = order.firstIndex(of: id)
+        }
         state.translation = v.translation.height
         guard let f = frame(id) else { return }
-        let center = f.midY + clamped
+        // Where the pointer took it, not where it stops: held level with the last row, it never got past that one.
+        let center = f.midY + state.translation
         let k = order.filter { $0 != id }.filter { (frame($0)?.midY ?? .infinity) < center }.count
         if k != state.target { state.target = k }
     }
 
     private func end() {
+        guard state.id == key else { return }
         let from = order.firstIndex(of: id), k = state.target
         withAnimation(slide) {
             if let from, let k, k != from { move(from, k) }

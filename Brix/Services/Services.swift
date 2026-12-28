@@ -24,6 +24,42 @@ protocol GitService: AnyObject {
     func createBranch(_ project: Project, name: String) async throws -> GitRepoState
     func deleteBranch(_ project: Project, name: String) async throws -> GitRepoState
     func suggestMessage(_ project: Project, staged: [GitFileChange]) async -> String
+    /// Applies a patch made of some of a diff's lines.
+    func apply(_ project: Project, patch: String, _ action: PatchAction) async throws -> GitRepoState
+    func stash(_ project: Project, message: String) async throws -> GitRepoState
+    /// `drop`: remove it from the list once applied.
+    func applyStash(_ project: Project, _ stash: GitStash, drop: Bool) async throws -> GitRepoState
+    func dropStash(_ project: Project, _ stash: GitStash) async throws -> GitRepoState
+    /// Settles a conflicted file with one whole side and marks it resolved.
+    func resolve(_ project: Project, path: String, _ side: Conflicts.Choice) async throws -> GitRepoState
+    func merge(_ project: Project, branch: String) async throws -> GitRepoState
+    /// Pulls when both sides have new commits, with a merge commit.
+    func pullMerging(_ project: Project) async throws -> GitRepoState
+    func continueOperation(_ project: Project) async throws -> GitRepoState
+    func abortOperation(_ project: Project) async throws -> GitRepoState
+    /// A new folder with its own branch checked out; returns the folder that matches the project's.
+    func addWorktree(_ project: Project, branch: String, beside: String?) async throws -> String
+    /// Everything not committed in the whole worktree, also outside a project that's a folder in it.
+    func worktreeChanges(path: String) async throws -> [String]
+    /// `losing`: the changes the user agreed to lose. Refuses when there are others.
+    func removeWorktree(_ project: Project, path: String, losing: [String]) async throws
+}
+
+/// Sample projects have no repository behind them.
+extension GitService {
+    private var sample: ServiceError { ServiceError("Not available in a sample project") }
+    func apply(_ project: Project, patch: String, _ action: PatchAction) async throws -> GitRepoState { throw sample }
+    func stash(_ project: Project, message: String) async throws -> GitRepoState { throw sample }
+    func applyStash(_ project: Project, _ stash: GitStash, drop: Bool) async throws -> GitRepoState { throw sample }
+    func dropStash(_ project: Project, _ stash: GitStash) async throws -> GitRepoState { throw sample }
+    func resolve(_ project: Project, path: String, _ side: Conflicts.Choice) async throws -> GitRepoState { throw sample }
+    func merge(_ project: Project, branch: String) async throws -> GitRepoState { throw sample }
+    func pullMerging(_ project: Project) async throws -> GitRepoState { throw sample }
+    func continueOperation(_ project: Project) async throws -> GitRepoState { throw sample }
+    func abortOperation(_ project: Project) async throws -> GitRepoState { throw sample }
+    func addWorktree(_ project: Project, branch: String, beside: String?) async throws -> String { throw sample }
+    func worktreeChanges(path: String) async throws -> [String] { throw sample }
+    func removeWorktree(_ project: Project, path: String, losing: [String]) async throws { throw sample }
 }
 
 protocol FileService: AnyObject {

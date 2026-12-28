@@ -7,7 +7,7 @@ struct ToolStrip: View {
     @Environment(\.accent) private var accent
     let ws: WorkspaceStore
 
-    static let kinds: [PanelKind] = [.explorer, .sourceControl, .plan, .agentFiles, .inspector, .connections, .notes, .api]
+    static let kinds: [PanelKind] = [.explorer, .search, .sourceControl, .plan, .agentFiles, .inspector, .connections, .notes, .api]
     static let width: CGFloat = 44
 
     private func home(_ k: PanelKind) -> DockSide {

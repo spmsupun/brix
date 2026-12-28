@@ -195,6 +195,7 @@ struct BrixToolbar: View {
     private var addMenu: some View {
         MenuButton(items: {
             var items: [MenuSpec] = [
+                MenuSpec(title: "New Project…", symbol: "plus.rectangle.on.folder", key: "⇧⌘N") { store.sheet = .newProject },
                 MenuSpec(title: "Project Folder…", symbol: "folder.badge.plus", key: "⌘O") { store.sheet = .addProject },
                 MenuSpec(title: "New Terminal", symbol: "terminal", key: "⌘T") {
                     if let id = store.currentProjectID { store.newTerminal(project: id) } else { store.newTerminal(project: nil, attach: false); store.route = .terminals }

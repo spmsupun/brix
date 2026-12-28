@@ -39,6 +39,47 @@ enum DebugSnapshot {
             Step(name: "GitGlobal") { $0.route = .git },
             Step(name: "Customize") { $0.sheet = nil; $0.customizeTab = "layout"; $0.route = .customize },
             Step(name: "CustomizeAgents") { $0.customizeTab = "agents"; $0.route = .customize },
+            Step(name: "CustomizeShortcuts") { $0.customizeTab = "shortcuts"; $0.route = .customize },
+            Step(name: "HomeLargeText") { $0.settings.textSize = .larger; $0.route = .overview },
+            Step(name: "WorkspaceLargeText") { st in st.settings.textSize = .larger; st.openProject("atlas-web"); st.workspace(for: "atlas-web").apply(.code) },
+            Step(name: "Prompts") { st in
+                st.settings.textSize = .standard
+                st.library.prompts = [SavedPrompt(name: "Review my changes", text: "Review the uncommitted changes. List real bugs only, with file and line."), SavedPrompt(name: "Write tests", text: "Add tests for what changed.")]
+                st.sheet = .prompts(nil)
+            },
+            Step(name: "SQLComplete") { st in
+                st.sheet = nil
+                guard let d = st.database("atlas_dev") else { return }
+                st.loadTree(d)
+                st.newConsole(d, sql: "select u.email\nfrom users u\nwhere u.")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    func find(_ v: NSView) -> CodeTextView? { (v as? CodeTextView) ?? v.subviews.lazy.compactMap(find).first }
+                    guard let tv = NSApp.windows.compactMap({ $0.contentView.flatMap(find) }).first else { return }
+                    tv.window?.makeFirstResponder(tv)
+                    tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
+                    // The first letter reads the table's columns; the second shows them.
+                    tv.insertText("e", replacementRange: NSRange(location: NSNotFound, length: 0))
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { tv.insertText("m", replacementRange: NSRange(location: NSNotFound, length: 0)) }
+                }
+            },
+            // In the background nothing asks again once the columns are in.
+            Step(name: "SQLCompleteList") { _ in
+                func find(_ v: NSView) -> CodeTextView? { (v as? CodeTextView) ?? v.subviews.lazy.compactMap(find).first }
+                NSApp.windows.compactMap { $0.contentView.flatMap(find) }.first?.suggest()
+            },
+            // The README's workspace picture.
+            Step(name: "ReadmeWorkspace") { st in
+                st.openProject("atlas-web")
+                st.workspace(for: "atlas-web").apply(.code)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { st.toasts.removeAll() }
+            },
+            Step(name: "Preview") { st in
+                st.sheet = nil
+                st.openProject("atlas-web")
+                let ws = st.workspace(for: "atlas-web")
+                ws.apply(.code)
+                ws.layout.add(.browser, to: .right, resource: ProcessInfo.processInfo.environment["BRIX_SNAPSHOT_URL"])
+            },
             Step(name: "AgentPicker") { st in st.openProject("atlas-web"); st.workspace(for: "atlas-web").apply(.agent); st.sheet = .chooseAgent("atlas-web") },
             Step(name: "HomeWorking") { st in
                 st.sheet = nil; st.route = .overview; st.moodPreview = .working
@@ -210,9 +251,39 @@ enum DebugSnapshot {
             s.append(Step(name: "LivePDF") { st in
                 if let p = st.library.projects.first(where: { !$0.isSample }) { st.workspace(for: p.id).open("sample.pdf") }
             })
-            s.append(Step(name: "LiveReview") { st in
-                if let p = st.library.projects.first(where: { !$0.isSample }) { st.workspace(for: p.id).apply(.review) }
+            let liveWS = { (st: AppStore) in st.library.projects.first { !$0.isSample }.map { st.workspace(for: $0.id) } }
+            s.append(Step(name: "LiveSearch") { st in
+                guard let ws = liveWS(st) else { return }
+                ws.search.query = ProcessInfo.processInfo.environment["BRIX_SNAPSHOT_QUERY"] ?? "hello"
+                ws.showSearch()
             })
+            s.append(Step(name: "LiveSearchOpen") { st in
+                guard let ws = liveWS(st), let m = ws.search.results?.files.last?.matches.last else { return }
+                ws.open(m.path, line: m.line)
+            })
+            s.append(Step(name: "LiveFind") { st in
+                guard let id = st.sessions.first(where: \.isLive)?.id, let v = TerminalRegistry.shared.view(id) else { return }
+                st.reveal(session: id)
+                let find = NSMenuItem()
+                find.tag = NSTextFinder.Action.showFindInterface.rawValue
+                NSPasteboard(name: .find).clearContents()
+                NSPasteboard(name: .find).setString("brix", forType: .string)
+                v.performTextFinderAction(find)
+            })
+            s.append(Step(name: "LiveReview") { st in
+                if let ws = liveWS(st) {
+                    ws.apply(.review)
+                    if let f = ProcessInfo.processInfo.environment["BRIX_SNAPSHOT_FILE"] { ws.state.reviewFile = "w:" + f }
+                }
+            })
+            s.append(Step(name: "LiveSplit") { st in liveWS(st)?.state.diffMode = .split })
+            s.append(Step(name: "LiveWorktree") { st in
+                guard let ws = liveWS(st), let p = ws.project else { return }
+                st.settings.expandedProjects.insert(p.id)
+                st.newWorktree(p.id, branch: "agent/fix-login", agent: false)
+            })
+            s.append(Step(name: "LiveWorktreeSheet") { st in if let ws = liveWS(st) { st.sheet = .newWorktree(ws.projectID) } })
+            s.append(Step(name: "LiveNewPR") { st in if let ws = liveWS(st) { st.sheet = .newPullRequest(ws.projectID) } })
         }
         if let multi = ProcessInfo.processInfo.environment["BRIX_SNAPSHOT_MULTI"] {
             s.append(Step(name: "MultiAdd") { st in
@@ -488,8 +559,14 @@ enum DebugSnapshot {
         // Sheets are child windows; capture the frontmost one when present.
         guard let main = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && $0.className.contains("AppKitWindow") || $0.title == "Brix" }) ?? NSApp.mainWindow,
               let view = main.contentView?.superview ?? main.contentView else { return }
-        let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+        // BRIX_SNAPSHOT_SCALE=2 draws at twice the size, for pictures made on a non-Retina screen.
+        let scale = ProcessInfo.processInfo.environment["BRIX_SNAPSHOT_SCALE"].flatMap(Double.init)
+        let rep = scale.flatMap { k in
+            NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width * k), pixelsHigh: Int(view.bounds.height * k), bitsPerSample: 8, samplesPerPixel: 4,
+                             hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        } ?? view.bitmapImageRepForCachingDisplay(in: view.bounds)
         guard let rep else { return }
+        rep.size = view.bounds.size
         view.cacheDisplay(in: view.bounds, to: rep)
         if let sheet = main.attachedSheet, let sv = sheet.contentView {
             if let srep = sv.bitmapImageRepForCachingDisplay(in: sv.bounds) {

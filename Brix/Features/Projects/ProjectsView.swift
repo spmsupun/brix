@@ -44,6 +44,7 @@ struct ProjectsView: View {
             SearchField(placeholder: "Filter projects", text: $filter, height: 30).frame(width: 260)
             SegmentedControl(options: [(0, "All"), (1, "Pinned"), (2, "Has changes")], selection: $scope, fill: Theme.input, fontSize: 12)
             Spacer()
+            SubtleButton(title: "New Project…") { store.sheet = .newProject }
             AccentButton(title: "Add Folder", symbol: "plus", shortcut: "⌘O") { store.sheet = .addProject }
         }
         .padding(.leading, 16).padding(.trailing, 12)

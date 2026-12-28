@@ -32,6 +32,11 @@ struct CodeView: NSViewRepresentable {
     var onRunLine: ((Int) -> Void)? = nil
     /// Tab key; return true when handled (e.g. accepting a suggestion).
     var onTab: (() -> Bool)? = nil
+    /// A line (1-based) to select and bring to the middle, once.
+    var jump: Int? = nil
+    var onJumped: (() -> Void)? = nil
+    /// What could be typed at the caret, asked after each typed character.
+    var completions: ((String, Int) -> (range: NSRange, items: [Completion])?)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -93,6 +98,7 @@ struct CodeView: NSViewRepresentable {
         context.coordinator.parent = self
         (tv as? CodeTextView)?.onRun = onRun
         (tv as? CodeTextView)?.onTab = onTab
+        (tv as? CodeTextView)?.completions = completions
         ruler.onRunLine = onRunLine
         scroll.backgroundColor = NSColor(background)
         tv.backgroundColor = NSColor(background)
@@ -117,6 +123,32 @@ struct CodeView: NSViewRepresentable {
         (tv as? CodeTextView)?.highlightColor = NSColor(highlightColor)
         tv.needsDisplay = true
         ruler.needsDisplay = true
+        // After this update: the view may not have its size yet, and onJumped changes state.
+        if let jump { DispatchQueue.main.async { [weak tv] in if let tv { Self.show(line: jump, in: tv) }; onJumped?() } }
+    }
+
+    static func show(line: Int, in tv: NSTextView) {
+        guard let r = range(ofLine: line, in: tv.string as NSString) else { return }
+        tv.window?.makeFirstResponder(tv)
+        tv.setSelectedRange(r)
+        guard let lm = tv.layoutManager, let tc = tv.textContainer, let clip = tv.enclosingScrollView?.contentView else { return }
+        let box = lm.boundingRect(forGlyphRange: lm.glyphRange(forCharacterRange: r, actualCharacterRange: nil), in: tc)
+        let y = min(max(box.midY + tv.textContainerInset.height - clip.bounds.height / 2, 0), max(tv.frame.height - clip.bounds.height, 0))
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
+        tv.enclosingScrollView?.reflectScrolledClipView(clip)
+    }
+
+    /// A line's characters without its line break; nil past the end of the text.
+    static func range(ofLine line: Int, in s: NSString) -> NSRange? {
+        var at = 0
+        for _ in 1..<max(line, 1) {
+            let r = s.lineRange(for: NSRange(location: at, length: 0))
+            guard NSMaxRange(r) > at, NSMaxRange(r) < s.length || (s.length > 0 && s.character(at: s.length - 1) == 10) else { return nil }
+            at = NSMaxRange(r)
+        }
+        var end = 0
+        s.getLineStart(nil, end: nil, contentsEnd: &end, for: NSRange(location: at, length: 0))
+        return NSRange(location: at, length: end - at)
     }
 
     func styled(_ s: String) -> NSAttributedString {
@@ -181,14 +213,140 @@ struct CodeView: NSViewRepresentable {
     }
 }
 
+struct Completion: Equatable {
+    enum Kind: String { case table = "T", column = "C", keyword = "K", schema = "S" }
+    var insert: String
+    var kind: Kind
+    var note = ""
+}
+
+/// The list under the caret: ↑↓ to choose, Tab or Return to take, Esc to close.
+final class CompletionPopup: NSView {
+    static let row: CGFloat = 22
+    let items: [Completion], range: NSRange
+    private let rows: Int, take: () -> Void
+    private var index = 0, top = 0
+    var selected: Completion { items[index] }
+
+    init(items: [Completion], range: NSRange, rows: Int, take: @escaping () -> Void) {
+        (self.items, self.range, self.rows, self.take) = (items, range, rows, take)
+        super.init(frame: NSRect(x: 0, y: 0, width: 320, height: CGFloat(rows) * Self.row + 8))
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.borderWidth = 1
+        layer?.zPosition = 10
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+
+    func move(_ by: Int) {
+        index = (index + by + items.count) % items.count
+        top = min(max(top, index - rows + 1), index)
+        needsDisplay = true
+    }
+
+    override func updateLayer() {}
+    override var wantsUpdateLayer: Bool { false }
+
+    override func draw(_ dirty: NSRect) {
+        NSColor(Theme.menu).setFill(); bounds.fill()
+        layer?.borderColor = NSColor(Theme.controlStroke).cgColor
+        for i in 0..<rows {
+            guard items.indices.contains(top + i) else { break }
+            let c = items[top + i], r = NSRect(x: 4, y: 4 + CGFloat(i) * Self.row, width: bounds.width - 8, height: Self.row)
+            if top + i == index { NSColor(Color.white(0.10)).setFill(); NSBezierPath(roundedRect: r, xRadius: 5, yRadius: 5).fill() }
+            let tint: Color = switch c.kind { case .table: Theme.blue; case .column: Theme.green; case .keyword: Theme.violet; case .schema: Theme.amber }
+            (c.kind.rawValue as NSString).draw(at: NSPoint(x: r.minX + 7, y: r.minY + 4), withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .bold), .foregroundColor: NSColor(tint)])
+            let note = c.note as NSString, small: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor(Theme.text3)]
+            let w = min(note.size(withAttributes: small).width, 120)
+            note.draw(in: NSRect(x: r.maxX - w - 7, y: r.minY + 4, width: w, height: 15), withAttributes: small)
+            let para = NSMutableParagraphStyle(); para.lineBreakMode = .byTruncatingTail
+            (c.insert as NSString).draw(in: NSRect(x: r.minX + 24, y: r.minY + 3, width: r.width - 38 - w, height: 16),
+                                        withAttributes: [.font: NSFont.code(ofSize: 12, weight: .regular), .foregroundColor: NSColor(Theme.text), .paragraphStyle: para])
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let i = top + Int((convert(event.locationInWindow, from: nil).y - 4) / Self.row)
+        guard items.indices.contains(i) else { return }
+        index = i
+        take()
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        top = min(max(top - Int(event.scrollingDeltaY.rounded()).signum(), 0), max(items.count - rows, 0))
+        needsDisplay = true
+    }
+}
+
 /// Text view that tints a block of lines and runs on ⌘↩.
 final class CodeTextView: NSTextView {
     var highlightLines: ClosedRange<Int>?
     var highlightColor = NSColor.systemPurple
     var onRun: (() -> Void)?
     var onTab: (() -> Bool)?
+    var completions: ((String, Int) -> (range: NSRange, items: [Completion])?)?
+    private(set) var popup: CompletionPopup?
+
+    override func insertText(_ s: Any, replacementRange: NSRange) {
+        super.insertText(s, replacementRange: replacementRange)
+        suggest()
+    }
+
+    override func deleteBackward(_ sender: Any?) {
+        super.deleteBackward(sender)
+        if popup != nil { suggest() }
+    }
+
+    override func setSelectedRanges(_ r: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        super.setSelectedRanges(r, affinity: affinity, stillSelecting: stillSelecting)
+        if let p = popup, let at = r.first?.rangeValue, at.length > 0 || at.location < p.range.location || at.location > NSMaxRange(p.range) + 1 { dismissPopup() }
+    }
+
+    override func resignFirstResponder() -> Bool { dismissPopup(); return super.resignFirstResponder() }
+
+    func dismissPopup() { popup?.removeFromSuperview(); popup = nil }
+
+    func suggest() {
+        dismissPopup()
+        let sel = selectedRange()
+        guard let completions, sel.length == 0, !hasMarkedText(), let found = completions(string, sel.location), !found.items.isEmpty, let lm = layoutManager, let tc = textContainer else { return }
+        let glyph = lm.glyphIndexForCharacter(at: max(found.range.location - (found.range.location == (string as NSString).length ? 1 : 0), 0))
+        var box = lm.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: tc)
+        if found.range.location == (string as NSString).length { box.origin.x = box.maxX }
+        let below = visibleRect.maxY - (box.maxY + textContainerInset.height), above = box.minY + textContainerInset.height - visibleRect.minY
+        let rows = min(found.items.count, 8, max(2, Int((max(below, above) - 8) / CompletionPopup.row)))
+        let p = CompletionPopup(items: found.items, range: found.range, rows: rows) { [weak self] in self?.accept() }
+        let y = below >= p.frame.height || below >= above ? box.maxY + textContainerInset.height + 2 : box.minY + textContainerInset.height - p.frame.height - 2
+        p.setFrameOrigin(NSPoint(x: max(visibleRect.minX, min(box.minX + textContainerInset.width, visibleRect.maxX - p.frame.width - 4)), y: y))
+        addSubview(p)
+        popup = p
+    }
+
+    private func accept() {
+        guard let p = popup else { return }
+        let range = NSRange(location: p.range.location, length: selectedRange().location - p.range.location)
+        dismissPopup()
+        // As typing, so it can be undone and is saved; not through insertText, which would suggest again.
+        if shouldChangeText(in: range, replacementString: p.selected.insert) {
+            replaceCharacters(in: range, with: p.selected.insert)
+            didChangeText()
+        }
+    }
 
     override func keyDown(with event: NSEvent) {
+        if let popup, event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
+            switch event.keyCode {
+            case 125: popup.move(1); return
+            case 126: popup.move(-1); return
+            case 36, 48: accept(); return
+            case 53: dismissPopup(); return
+            default: break
+            }
+        }
         if event.keyCode == 48, event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty, onTab?() == true { return }
         if event.modifierFlags.contains(.command), event.keyCode == 36, let onRun {
             onRun()

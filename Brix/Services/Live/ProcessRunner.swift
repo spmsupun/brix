@@ -4,6 +4,8 @@ struct ProcessOutput {
     var stdout: String
     var stderr: String
     var status: Int32
+    /// It printed more than `ProcessRunner.outputCap`; the rest is missing.
+    var cut = false
     var ok: Bool { status == 0 }
 }
 
@@ -142,7 +144,7 @@ enum ProcessRunner {
                     var timer: DispatchWorkItem?
                     func output(status: Int32) -> ProcessOutput {
                         let note = dropped ? "\n[\(tool) printed more than \(outputCap >> 20) MB; the rest was dropped]" : ""
-                        return ProcessOutput(stdout: String(decoding: outData, as: UTF8.self), stderr: String(decoding: errData, as: UTF8.self) + note, status: status)
+                        return ProcessOutput(stdout: String(decoding: outData, as: UTF8.self), stderr: String(decoding: errData, as: UTF8.self) + note, status: status, cut: dropped)
                     }
                     // Resumes once: on exit plus end of output, the timeout, or cancellation.
                     // Cancelling a source closes its pipe (in its cancel handler) and

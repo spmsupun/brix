@@ -5,23 +5,28 @@ final class LiveGitService: GitService {
     private func git(_ p: Project, _ args: [String], timeout: TimeInterval = 30) async throws -> String {
         // No optional locks: a background `git status` rewriting the index would
         // wake the folder watcher (another refresh) and race the user's own git.
-        try await ProcessRunner.check("git", ["-C", p.expandedPath] + args, env: ["GIT_OPTIONAL_LOCKS": "0"], timeout: timeout)
+        // Paths are names, not patterns: discarding "[id]/page.tsx" would revert "i/page.tsx" too.
+        // Never for stash: it runs other Git commands with patterns of its own, and in a subfolder
+        // then throws away changes outside it without stashing them.
+        let env = ["GIT_OPTIONAL_LOCKS": "0"].merging(args.contains("--") && args.first != "stash" ? ["GIT_LITERAL_PATHSPECS": "1"] : [:]) { a, _ in a }
+        return try await ProcessRunner.check("git", ["-C", p.expandedPath] + args, env: env, timeout: timeout)
     }
 
     func status(_ project: Project) async throws -> GitRepoState {
         // Throws when git itself is missing or hangs; a plain folder returns .empty.
-        let inside = try await ProcessRunner.run("git", ["-C", project.expandedPath, "rev-parse", "--show-prefix"], timeout: 10)
+        let inside = try await ProcessRunner.run("git", ["-C", project.expandedPath, "rev-parse", "--show-prefix", "--absolute-git-dir"], timeout: 10)
         guard inside.ok else { return .empty }
         // A project can be a folder inside a bigger repository. Git runs in the
         // project folder, so pathspecs are relative to it; status paths are
         // relative to the repository root and are cut down to the project's own.
-        let prefix = inside.stdout.trimmingCharacters(in: .newlines)
+        let where_ = GitPatch.lines(inside.stdout)
+        let prefix = where_[0], gitDir = where_.count > 1 ? where_[1] : ""
 
         async let statusOut = git(project, ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--", "."])
         async let unstagedNum = git(project, ["diff", "--numstat", "-z", "--relative"])
         async let stagedNum = git(project, ["diff", "--cached", "--numstat", "-z", "--relative"])
         async let logOut = git(project, ["log", "-n", "60", "--format=%H%x1f%an%x1f%at%x1f%s%x1e"])
-        async let branchOut = git(project, ["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)%1f%(HEAD)%1f%(committerdate:relative)", "refs/heads"])
+        async let branchOut = git(project, ["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)%1f%(HEAD)%1f%(committerdate:relative)%1f%(refname)", "refs/heads", "refs/stash"])
 
         let status = try await statusOut
         let parsed = Self.parseStatus(status, prefix: prefix)
@@ -59,12 +64,156 @@ final class LiveGitService: GitService {
             c.isPushed = unpushed.map { !$0.contains(c.hash) } ?? (i >= ahead)
             return c
         }
-        let branches = try await branchOut.split(separator: "\n").map { line -> GitBranch in
+        var stashed = false
+        let branches = try await branchOut.split(separator: "\n").compactMap { line -> GitBranch? in
             let f = line.split(separator: "\u{1f}", omittingEmptySubsequences: false).map(String.init)
+            if f.last == "refs/stash" { stashed = true; return nil }
             return GitBranch(name: f[0], isCurrent: f.count > 1 && f[1] == "*", lastCommit: f.count > 2 ? f[2] : "")
         }
         return GitRepoState(branch: parsed.branch, ahead: ahead, behind: parsed.behind, changes: changes,
-                            commits: commits, branches: branches, remote: parsed.upstream ?? "origin", isRepo: true)
+                            commits: commits, branches: branches, remote: parsed.upstream ?? "origin", isRepo: true,
+                            stashes: stashed ? try await stashes(project) : [], operation: Self.operation(gitDir))
+    }
+
+    /// What Git leaves in its folder while a merge or the like is unfinished.
+    static func operation(_ gitDir: String) -> GitOperation? {
+        let has = { FileManager.default.fileExists(atPath: gitDir + "/" + $0) }
+        if has("rebase-merge") || has("rebase-apply") { return .rebase }
+        if has("MERGE_HEAD") { return .merge }
+        if has("CHERRY_PICK_HEAD") { return .cherryPick }
+        return has("REVERT_HEAD") ? .revert : nil
+    }
+
+    // MARK: Some lines of a file
+
+    func apply(_ project: Project, patch: String, _ action: PatchAction) async throws -> GitRepoState {
+        let how = switch action {
+        case .stage: ["--cached"]
+        case .unstage: ["--cached", "-R"]
+        case .discard: ["-R"]
+        }
+        _ = try await ProcessRunner.check("git", ["-C", project.expandedPath, "apply", "--whitespace=nowarn"] + how + ["-"], input: patch, timeout: 30)
+        return try await status(project)
+    }
+
+    // MARK: Stash
+
+    private func stashes(_ project: Project) async throws -> [GitStash] {
+        try await git(project, ["stash", "list", "--format=%H%x1f%at%x1f%gs"]).split(separator: "\n").compactMap { l in
+            let f = l.split(separator: "\u{1f}", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+            return f.count == 3 ? GitStash(hash: f[0], message: f[2], date: Date(timeIntervalSince1970: TimeInterval(f[1]) ?? 0)) : nil
+        }
+    }
+
+    func stash(_ project: Project, message: String) async throws -> GitRepoState {
+        let m = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Only this project's changes when it's a folder inside a bigger repository.
+        let inside = try await !git(project, ["rev-parse", "--show-prefix"]).trimmingCharacters(in: .newlines).isEmpty
+        _ = try await git(project, ["stash", "push", "--include-untracked"] + (m.isEmpty ? [] : ["-m", m]) + (inside ? ["--", "."] : []), timeout: 120)
+        return try await status(project)
+    }
+
+    /// Its place in the list now: numbers shift as others come and go.
+    private func ref(_ project: Project, _ stash: GitStash) async throws -> String {
+        guard let i = try await stashes(project).firstIndex(where: { $0.hash == stash.hash }) else { throw ServiceError("That stash is gone") }
+        return "stash@{\(i)}"
+    }
+
+    func applyStash(_ project: Project, _ stash: GitStash, drop: Bool) async throws -> GitRepoState {
+        let had = try await hasConflicts(project)
+        let r = try await ProcessRunner.run("git", ["-C", project.expandedPath, "stash", drop ? "pop" : "apply", ref(project, stash)], timeout: 120)
+        let now = try await status(project)
+        // Conflicts are for the user to settle; Git keeps the stash then.
+        if !r.ok, had || !now.changes.contains(where: \.conflict) { throw ServiceError((r.stderr.isEmpty ? r.stdout : r.stderr).trimmingCharacters(in: .whitespacesAndNewlines)) }
+        return now
+    }
+
+    func dropStash(_ project: Project, _ stash: GitStash) async throws -> GitRepoState {
+        _ = try await git(project, ["stash", "drop", ref(project, stash)])
+        return try await status(project)
+    }
+
+    // MARK: Merging
+
+    func resolve(_ project: Project, path: String, _ side: Conflicts.Choice) async throws -> GitRepoState {
+        // Stage 2 is the current side, 3 the incoming one; a side that deleted the file has none.
+        let want = side == .incoming ? "3" : "2"
+        let stages = try await git(project, ["ls-files", "-u", "-z", "--", path]).split(separator: "\0").map { $0.split(separator: "\t")[0] }
+        // Settled meanwhile, in a terminal say: having no stages would read as "both sides deleted it".
+        guard !stages.isEmpty else { throw ServiceError("\(path) isn't in conflict any more. It was left as it is.") }
+        if stages.contains(where: { $0.hasSuffix(" " + want) }) {
+            _ = try await git(project, ["checkout", side == .incoming ? "--theirs" : "--ours", "--", path])
+            _ = try await git(project, ["add", "--", path])
+        } else {
+            _ = try await git(project, ["rm", "-q", "--", path])
+        }
+        return try await status(project)
+    }
+
+    /// Anywhere in the repository: Git refuses to start another merge then.
+    private func hasConflicts(_ project: Project) async throws -> Bool {
+        try await !git(project, ["diff", "--name-only", "--diff-filter=U"]).isEmpty
+    }
+
+    /// A command that may stop on conflicts, which isn't a failure. With conflicts there
+    /// already, it is: Git refused and did nothing.
+    private func merging(_ project: Project, _ args: [String]) async throws -> GitRepoState {
+        let had = try await hasConflicts(project)
+        let r = try await ProcessRunner.run("git", ["-C", project.expandedPath] + args, env: ["GIT_EDITOR": "true"], timeout: 600)
+        let now = try await status(project)
+        if !r.ok, had || !now.changes.contains(where: \.conflict) { throw ServiceError((r.stderr.isEmpty ? r.stdout : r.stderr).trimmingCharacters(in: .whitespacesAndNewlines)) }
+        return now
+    }
+
+    func merge(_ project: Project, branch: String) async throws -> GitRepoState { try await merging(project, ["merge", "--no-edit", "refs/heads/" + branch]) }
+    func pullMerging(_ project: Project) async throws -> GitRepoState { try await merging(project, ["pull", "--no-rebase", "--no-edit"]) }
+
+    func continueOperation(_ project: Project) async throws -> GitRepoState {
+        let s = try await status(project)
+        guard let op = s.operation else { throw ServiceError("Nothing to continue") }
+        if s.changes.contains(where: \.conflict) { throw ServiceError("Resolve the conflicts first") }
+        return try await merging(project, op == .merge ? ["commit", "--no-edit"] : [op.rawValue, "--continue"])
+    }
+
+    func abortOperation(_ project: Project) async throws -> GitRepoState {
+        guard let op = try await status(project).operation else { throw ServiceError("Nothing to stop") }
+        _ = try await git(project, [op.rawValue, "--abort"], timeout: 120)
+        return try await status(project)
+    }
+
+    // MARK: Worktrees
+
+    /// Beside the repository, in "<name>.worktrees/<branch>", so editors, watchers and
+    /// searches in the project never see the copy. `beside`: the folder of repositories this
+    /// one is in, for the same reason.
+    func addWorktree(_ project: Project, branch: String, beside: String?) async throws -> String {
+        _ = try await git(project, ["check-ref-format", "--branch", branch])
+        let r = GitPatch.lines(try await git(project, ["rev-parse", "--show-toplevel", "--show-prefix"]))
+        let slug = branch.map { $0.isLetter || $0.isNumber || "._-".contains($0) ? String($0) : "-" }.joined()
+        let path = beside.map { "\($0).worktrees/\((r[0] as NSString).lastPathComponent)-\(slug)" } ?? "\(r[0]).worktrees/\(slug)"
+        guard !FileManager.default.fileExists(atPath: path) else { throw ServiceError("\(path) exists already") }
+        let known = try await ProcessRunner.run("git", ["-C", project.expandedPath, "show-ref", "--verify", "--quiet", "refs/heads/" + branch], timeout: 10).ok
+        // One that's only on the remote is checked out from there, not made new from here.
+        let far = known ? [] : GitPatch.lines(try await git(project, ["for-each-ref", "--format=%(refname:short)", "refs/remotes/*/" + branch])).filter { !$0.isEmpty }
+        let from = far.first { $0.hasPrefix("origin/") } ?? far.first
+        _ = try await git(project, ["worktree", "add"] + (known ? [path, branch] : from.map { ["--track", "-b", branch, path, $0] } ?? ["-b", branch, path]), timeout: 300)
+        let prefix = r.count > 1 ? r[1] : ""
+        return prefix.isEmpty ? path : path + "/" + prefix.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    }
+
+    private func top(_ path: String) async throws -> String {
+        GitPatch.lines(try await ProcessRunner.check("git", ["-C", path, "rev-parse", "--show-toplevel"]))[0]
+    }
+
+    func worktreeChanges(path: String) async throws -> [String] {
+        let out = try await ProcessRunner.check("git", ["-C", top(path), "status", "--porcelain", "--untracked-files=all"], env: ["GIT_OPTIONAL_LOCKS": "0"])
+        return GitPatch.lines(out).filter { !$0.isEmpty }
+    }
+
+    func removeWorktree(_ project: Project, path: String, losing: [String]) async throws {
+        let now = try await worktreeChanges(path: path)
+        guard Set(now).isSubset(of: losing) else { throw ServiceError("Files in it changed while you were asked, so nothing was deleted. Delete it again to see what would be lost.") }
+        _ = try await git(project, ["worktree", "remove"] + (now.isEmpty ? [] : ["--force"]) + [top(path)], timeout: 120)
     }
 
     struct StatusEntry { var path: String; var staged: GitStatus?; var worktree: GitStatus?; var origPath: String? = nil; var conflict = false }
@@ -106,7 +255,7 @@ final class LiveGitService: GitService {
                 // A rename's original path is the next record.
                 let orig = r.hasPrefix("2 ") && i + 1 < records.count ? records[i + 1] : nil
                 if let path = rel(String(fields.last ?? "")) {
-                    out.entries.append(StatusEntry(path: path, staged: map(xy[0]), worktree: map(xy[1]), origPath: orig.map { rel($0) ?? ":/" + $0 }))
+                    out.entries.append(StatusEntry(path: path, staged: map(xy[0]), worktree: map(xy[1]), origPath: orig.map { rel($0) ?? String(repeating: "../", count: prefix.split(separator: "/").count) + $0 }))
                 }
                 if orig != nil { i += 1 }
             } else if r.hasPrefix("u ") {
@@ -218,12 +367,15 @@ final class LiveGitService: GitService {
     func diff(_ project: Project, change: GitFileChange) async throws -> FileDiff {
         let text: String
         if change.status == .U {
-            text = try await ProcessRunner.run("git", ["-C", project.expandedPath, "diff", "--no-index", "--", "/dev/null", change.path]).stdout
+            text = try await ProcessRunner.run("git", ["-C", project.expandedPath, "diff", "--no-ext-diff", "--no-color", "--no-index", "--", "/dev/null", change.path]).stdout
         } else {
             // A staged rename diffs against its source rather than as a whole new file.
-            text = try await git(project, ["diff", "-M"] + (change.staged ? ["--cached"] : []) + ["--", change.path] + (change.origPath.map { [$0] } ?? []))
+            text = try await git(project, ["diff", "-M", "--no-ext-diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"] + (change.staged ? ["--cached"] : []) + ["--", change.path] + (change.origPath.map { [$0] } ?? []))
         }
-        return Self.parseDiff(text, path: change.path)
+        var d = Self.parseDiff(text, path: change.path)
+        // Part of a new file, a conflict or text that isn't UTF-8 can't be staged from here.
+        if change.status != .U, !change.conflict, !text.contains("\u{FFFD}") { d.raw = text }
+        return d
     }
 
     /// Parses unified diff output into rows with old/new line numbers.
@@ -231,9 +383,9 @@ final class LiveGitService: GitService {
         var lines: [DiffLine] = []
         var old = 0, new = 0, add = 0, del = 0
         var inHunk = false
-        for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            let l = String(raw)
-            if l.hasPrefix("@@") {
+        let all = GitPatch.lines(text)
+        for (i, l) in all.enumerated() {
+            if l.hasPrefix("@@ ") {
                 inHunk = true
                 // @@ -a,b +c,d @@ ctx
                 let scanner = l.split(separator: " ")
@@ -254,7 +406,7 @@ final class LiveGitService: GitService {
             } else if l.hasPrefix("\\") {
                 continue
             } else if l.hasPrefix(" ") || l.isEmpty {
-                if l.isEmpty && raw.endIndex == text.endIndex { continue }
+                if l.isEmpty && i == all.count - 1 { continue }
                 lines.append(DiffLine(kind: .context, old: old, new: new, text: String(l.dropFirst())))
                 old += 1; new += 1
             }

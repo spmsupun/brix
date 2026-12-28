@@ -748,6 +748,7 @@ enum MCPTools {
             // Into an agent it's a message; into a shell or command line it's a command: asked every time.
             try await gate(s, lvl, x.kind == .agent ? .act : .destroy, scope: sc, "type into \(short(s.displayTitle(x)))", detail: text, rememberable: false)
             guard s.session(x.id) != nil else { throw MCPError("That session closed.") }
+            guard !TerminalRegistry.shared.ended(x.id) else { throw MCPError("The program in that session has stopped, so nothing was sent.") }
             s.sendInput(x.id, text)
             return "Sent. Read the result with read_session."
         },
@@ -772,7 +773,7 @@ enum MCPTools {
             guard let x = s.newAgentSession(project: p.id, agent: ag) else { throw MCPError("Couldn't start \(ag.name).") }
             s.workspace(for: p.id).focus(session: x.id)
             if x.isLive { try? await Task.sleep(nanoseconds: 2_500_000_000) }
-            s.sendInput(x.id, prompt)
+            s.sendInput(x.id, prompt, first: true)
             return "Started \(ag.name) in \(p.name). Session: \(x.id). Follow it with read_session or list_sessions."
         },
         MCPTool(name: "interrupt_session", summary: "Stop what a session is doing (Ctrl-C, or Esc for an agent).", params: [MCPParam(name: "session", about: "Session id or title")]) { s, a in

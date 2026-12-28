@@ -216,7 +216,7 @@ final class ParserTests: XCTestCase {
         let s = LiveGitService.parseStatus(raw, prefix: "sub/")
         XCTAssertEqual(s.entries.map(\.path), ["a.txt", "new.txt", "moved.txt", "c.txt", "n.txt"], "Only the project's own files, relative to it")
         XCTAssertEqual(s.entries[1].origPath, "old.txt")
-        XCTAssertEqual(s.entries[2].origPath, ":/other/moved.txt", "A source outside the project is a top-level pathspec")
+        XCTAssertEqual(s.entries[2].origPath, "../other/moved.txt", "A source outside the project, from the project's folder")
         XCTAssertTrue(s.entries[3].conflict)
         XCTAssertFalse(s.entries[0].conflict)
     }

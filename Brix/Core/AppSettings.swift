@@ -35,6 +35,14 @@ enum Density: String, Codable, CaseIterable, Identifiable {
     var label: String { rawValue.capitalized }
 }
 
+/// Added to every text size, on top of the density's.
+enum TextSize: String, Codable, CaseIterable, Identifiable {
+    case standard, large, larger
+    var id: String { rawValue }
+    var bump: CGFloat { self == .standard ? 0 : self == .large ? 1 : 2 }
+    var label: String { rawValue.capitalized }
+}
+
 enum UIFontChoice: String, Codable, CaseIterable, Identifiable {
     case system, rounded, helvetica, avenir, inter, gillSans, serif, mono
     var id: String { rawValue }
@@ -103,6 +111,9 @@ struct AppSettings: Codable, Equatable {
     var accent: AccentChoice = .lime
     var spacing: IslandSpacing = .islands
     var density: Density = .compact
+    var textSize: TextSize = .standard
+    /// Keys changed from the defaults, by command id; "" is none.
+    var shortcuts: [String: String] = [:]
     var sidebarPosition: SidebarPosition = .left
     var sidebarStyle: SidebarStyle = .full
     var sidebarWidth: CGFloat = Metrics.sidebarFull
@@ -142,7 +153,7 @@ struct AppSettings: Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case accent, spacing, density, sidebarPosition, sidebarStyle, sidebarWidth, sidebarHidden, terminalFontSize, notifyFinished, notifyNeedsInput,
              badgeDock, notifySound, notifySoundName, notifyVolume, collapsedSections, appearance, expandedProjects, agents, defaultAgent,
-             agentSidePanel, claudeNativeView, showToolStrips, uiFont, codeFont, mcp, claudeIDE
+             agentSidePanel, claudeNativeView, showToolStrips, uiFont, codeFont, mcp, claudeIDE, textSize, shortcuts
     }
 
     init() {}
@@ -182,6 +193,8 @@ struct AppSettings: Codable, Equatable {
         codeFont = (try? c.decode(String.self, forKey: .codeFont)) ?? d.codeFont
         mcp = (try? c.decode(MCPSettings.self, forKey: .mcp)) ?? d.mcp
         claudeIDE = (try? c.decode(Bool.self, forKey: .claudeIDE)) ?? d.claudeIDE
+        textSize = (try? c.decode(TextSize.self, forKey: .textSize)) ?? d.textSize
+        shortcuts = (try? c.decode([String: String].self, forKey: .shortcuts)) ?? d.shortcuts
     }
 
     static let defaults = AppSettings()

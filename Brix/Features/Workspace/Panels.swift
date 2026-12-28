@@ -27,6 +27,7 @@ struct PanelContent: View {
         case .dataTab: DataTabTile(ws: ws, key: panel.resourceID ?? "")
         case .record: RecordPanel(ws: ws)
         case .api: APIPanel(ws: ws)
+        case .search: SearchPanel(ws: ws)
         }
     }
 }
@@ -488,36 +489,5 @@ struct LogsPanel: View {
             }
         }
         if let h { store.guardProduction(h.tag, name: h.name, verb: "Connect to", action: go) } else { go() }
-    }
-}
-
-// MARK: - Browser preview (phase 2)
-
-struct BrowserPanel: View {
-    @Environment(AppStore.self) private var store
-    let ws: WorkspaceStore
-    let panel: PanelInstance
-    @State private var url = "http://localhost:3000"
-
-    var body: some View {
-        PanelChrome(title: "Browser Preview") {
-            Spacer(minLength: 0)
-        } content: {
-            VStack(spacing: 10) {
-                Image(systemName: "safari").font(.system(size: 22, weight: .light)).foregroundStyle(Theme.text3)
-                Text("An embedded preview is planned. For now, open the dev server in your browser.")
-                    .font(Typo.ui(12)).foregroundStyle(Theme.text3).multilineTextAlignment(.center).frame(maxWidth: 260)
-                BXTextField(label: "", text: $url, mono: true).frame(maxWidth: 260)
-                SubtleButton(title: "Open in Browser", symbol: "arrow.up.forward.square", height: 26) {
-                    if let u = URL(string: url), u.scheme?.hasPrefix("http") == true {
-                        NSWorkspace.shared.open(u)
-                    } else {
-                        store.toast(.error, "Enter an http or https URL")
-                    }
-                }
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
     }
 }

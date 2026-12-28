@@ -47,7 +47,7 @@ struct HomeOverview: View {
         }
         .task {
             // Today's totals for every project, for tower captions.
-            for p in store.library.projects where store.dayStats[p.id] == nil {
+            for p in store.library.projects where p.worktreeOf == nil && store.dayStats[p.id] == nil {
                 let stats = await store.svc(p).activity.dayStats(p)
                 guard !Task.isCancelled else { return }
                 if let stats { store.dayStats[p.id] = stats }
@@ -79,11 +79,14 @@ struct BuildSite: View {
                 BuddyScene(mood: mood, accent: accent)
                     .frame(width: 200, height: 190)
                     .position(x: 40 + 100, y: geo.size.height - 70 - 95)
-                bubble
-                    .frame(maxWidth: 220, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .alignmentGuide(.leading) { _ in -196 }
-                    .alignmentGuide(.top) { d in -(geo.size.height - 236 - d.height) }
+                // Waiting agents are in the list below with their Answer buttons; once is enough.
+                if mood != .waiting {
+                    bubble
+                        .frame(maxWidth: 220, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .alignmentGuide(.leading) { _ in -196 }
+                        .alignmentGuide(.top) { d in -(geo.size.height - 236 - d.height) }
+                }
             }
         } }
         .background(siteBackground)
@@ -145,15 +148,6 @@ struct BuildSite: View {
                 .padding(.horizontal, 10).frame(height: 26)
                 .background(Capsule().fill(Theme.base.opacity(0.7)))
                 .overlay(Capsule().strokeBorder(Theme.controlStroke))
-                let waiting = store.waitingSessions.count
-                if waiting > 0 {
-                    Button { if let s = store.waitingSessions.first { store.reveal(session: s.id) } } label: {
-                        Text("! \(waiting) waiting for you").font(Typo.ui(11.5, .semibold)).foregroundStyle(Theme.onAccent)
-                            .padding(.horizontal, 10).frame(height: 26)
-                            .background(Capsule().fill(Theme.amber))
-                    }
-                    .buttonStyle(.hand)
-                }
             }
         }
     }
@@ -204,7 +198,7 @@ struct BuildSite: View {
 
     /// Most active first: working and waiting agents, today's commits, uncommitted changes.
     private var activeProjects: [Project] {
-        let projects = store.library.projects.filter { store.git[$0.id]?.isRepo == true || $0.isSample }
+        let projects = store.library.projects.filter { $0.worktreeOf == nil && (store.git[$0.id]?.isRepo == true || $0.isSample) }
         func score(_ p: Project) -> Int {
             let agents = store.sessions.filter { $0.projectID == p.id && $0.kind == .agent && ($0.state == .running || $0.state == .needsInput) }.count
             return agents * 1000 + (store.dayStats[p.id]?.commits ?? 0) * 10 + store.changeCount(p.id)

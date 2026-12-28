@@ -225,7 +225,7 @@ extension AppStore {
                         if let r = readySince, Date().timeIntervalSince(r) >= 1 { break }
                         try? await Task.sleep(nanoseconds: 250_000_000)
                     }
-                    self.sendInput(s.id, prompt)
+                    self.sendInput(s.id, prompt, first: true)
                 }
             } else {
                 sendInput(s.id, prompt)

@@ -52,7 +52,7 @@ enum NativeMenu {
                     // The key is shown as a hint only; the real shortcut lives in the menu bar.
                     item.toolTip = s.key
                     let attr = NSMutableAttributedString(string: s.title, attributes: s.destructive ? [.foregroundColor: NSColor.systemRed] : [:])
-                    if let key = s.key {
+                    if let key = s.key.map(Keys.shown), !key.isEmpty {
                         attr.append(NSAttributedString(string: "\t\(key)", attributes: [.foregroundColor: NSColor.secondaryLabelColor]))
                     }
                     item.attributedTitle = attr

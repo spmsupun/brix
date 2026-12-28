@@ -32,6 +32,7 @@ extension AppStore {
             out.docker = union(out.docker, lib.docker)
             out.stacks = union(out.stacks, lib.stacks)
             out.customPresets = union(out.customPresets, lib.customPresets)
+            out.prompts = union(out.prompts, lib.prompts)
             out.activity = union(out.activity, lib.activity).sorted { $0.date > $1.date }
             out.links.pairs.formUnion(lib.links.pairs)
             out.openProjects += lib.openProjects.filter { !out.openProjects.contains($0) }
@@ -65,7 +66,7 @@ extension AppStore {
             guard let self else { return }
             library = Self.merge([library, found])
             Self.retire(files, as: "library.restored-")
-            for p in library.projects { refreshGit(p.id) }
+            refreshAllGit()
             toast(.success, "Restored \(what)")
         }
     }
@@ -117,7 +118,7 @@ extension AppStore {
                 }
                 if let lib = try persistence.load(Library.self, from: "library.json") { library = lib }
                 if let st = try persistence.load(AppSettings.self, from: "settings.json") { settings = st }
-                for p in library.projects { refreshGit(p.id) }
+                refreshAllGit()
                 toast(.success, "Copied your Brix data", detail: what)
             } catch {
                 toast(.error, "Couldn't copy your Brix data", detail: error.localizedDescription)

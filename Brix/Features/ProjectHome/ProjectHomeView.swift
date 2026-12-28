@@ -79,7 +79,7 @@ struct ProjectHomeView: View {
                     if !right.isEmpty {
                         ScrollView {
                             VStack(spacing: space) {
-                                if shown(.repositories), !store.children(of: p.id).isEmpty { RepositoriesCard(project: p) }
+                                if shown(.repositories), !store.repositories(of: p.id).isEmpty { RepositoriesCard(project: p) }
                                 if shown(.run) { RunCard(project: p, tasks: tasks) }
                                 if shown(.github), showsGitHub(p) { GitHubCard(project: p) }
                                 if shown(.connections) { ConnectionsCard(project: p) }
@@ -151,7 +151,7 @@ struct ProjectHomeView: View {
     /// The GitHub card only where there's a GitHub repo to show: a repo with a
     /// GitHub remote, or a folder whose repositories have one.
     private func showsGitHub(_ p: Project) -> Bool {
-        let ids = [p.id] + store.children(of: p.id).map(\.id)
+        let ids = [p.id] + store.repositories(of: p.id).map(\.id)
         return ids.contains { id in
             switch store.github[id] ?? .loading {
             case .noRepo: false
@@ -275,7 +275,7 @@ private struct ProjectHeader: View {
 
     /// Running pipelines, named; click shows them on GitHub.
     private func pipelinePill(_ p: Project) -> some View {
-        let runs = ([p.id] + store.children(of: p.id).map(\.id)).flatMap { id -> [GitHubRun] in
+        let runs = ([p.id] + store.repositories(of: p.id).map(\.id)).flatMap { id -> [GitHubRun] in
             guard case .ready(_, _, let r) = store.github[id] ?? .loading else { return [] }
             return r.filter { $0.result == .running }
         }
@@ -320,6 +320,7 @@ private struct ProjectHeader: View {
                 Text("@").font(Typo.ui(13, .semibold)).foregroundStyle(Theme.text3).frame(width: 24, height: 24).contentShape(Rectangle())
             }
             .accessibilityLabel("Attach a file, server, container or database")
+            PromptMenu(draft: prompt) { prompt = prompt.isEmpty ? $0 : prompt + " " + $0 }
             if agents.count > 1 {
                 SegmentedControl(options: agents.map { ($0.id, $0.name) }, selection: Binding(get: { agent?.id ?? "" }, set: { agentID = $0 }), height: 24, fontSize: 11.5)
                     .fixedSize()
@@ -375,7 +376,7 @@ private struct ProjectHeader: View {
         Task {
             // Give the CLI a moment to start before typing into it.
             if s.isLive { try? await Task.sleep(nanoseconds: 2_500_000_000) }
-            store.sendInput(s.id, full)
+            store.sendInput(s.id, full, first: true)
         }
     }
 }
@@ -499,6 +500,10 @@ private struct SessionsCard: View {
     let reload: () -> Void
     @State private var filter = "all"
     @State private var query = ""
+    /// What was said in the conversations, for the query; nil while looking.
+    @State private var said: [String: TranscriptSearch.Match]? = [:]
+    @State private var searchError: String?
+    @State private var searchCut = false
 
     enum RowState { case working, input, done, paused }
 
@@ -557,14 +562,14 @@ private struct SessionsCard: View {
         let q = query.trimmingCharacters(in: .whitespaces)
         let shown = all.filter { r in
             (filter == "all" || r.binary == filter)
-                && (q.isEmpty || r.title.localizedCaseInsensitiveContains(q) || r.prompt.localizedCaseInsensitiveContains(q) || r.branch.localizedCaseInsensitiveContains(q))
+                && (q.isEmpty || said?[r.id] != nil || r.title.localizedCaseInsensitiveContains(q) || r.prompt.localizedCaseInsensitiveContains(q) || r.branch.localizedCaseInsensitiveContains(q))
         }
         VStack(spacing: 0) {
             CardHeader(title: "Agent sessions", count: history == nil ? nil : (q.isEmpty ? "\(all.count)" : "\(shown.count) of \(all.count)")) {
                 Spacer(minLength: 0)
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.text3)
-                    TextField("Search sessions", text: $query).textFieldStyle(.plain).font(Typo.ui(11.5))
+                    TextField("Search what was said", text: $query).textFieldStyle(.plain).font(Typo.ui(11.5))
                         .onExitCommand { query = "" }
                     if !q.isEmpty {
                         Button { query = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 10)).foregroundStyle(Theme.text3) }
@@ -580,7 +585,9 @@ private struct SessionsCard: View {
                 }
                 IconButton(symbol: "arrow.clockwise", label: "Reload sessions", size: 22, iconSize: 10.5, action: reload)
             }
-            if history == nil {
+            if let searchError { Text("Couldn't read the conversations: \(searchError)").font(Typo.ui(11.5)).foregroundStyle(Theme.amber).padding(10) }
+            if searchCut { Text("Too many matches to read them all. Search for something longer.").font(Typo.ui(11.5)).foregroundStyle(Theme.amber).padding(10) }
+            if history == nil || (shown.isEmpty && said == nil) {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if shown.isEmpty, !q.isEmpty {
                 EmptyState(symbol: "magnifyingglass", message: "No sessions match “\(q)”.")
@@ -591,7 +598,7 @@ private struct SessionsCard: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 2) {
-                        Paged(items: shown) { r in SessionRow(row: r, project: project) }
+                        Paged(items: shown) { r in SessionRow(row: r, project: project, said: q.isEmpty ? nil : said?[r.id]) }
                     }
                     .padding(6)
                 }
@@ -600,6 +607,21 @@ private struct SessionsCard: View {
         }
         .frame(maxHeight: .infinity)
         .island()
+        // Again when the conversations arrive, or there are new ones.
+        .task(id: "\(history?.count ?? -1) \(query)") {
+            let q = query.trimmingCharacters(in: .whitespaces)
+            (searchError, searchCut) = (nil, false)
+            guard q.count > 1 else { said = [:]; return }
+            said = nil
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            do {
+                let r = try await TranscriptSearch.run(q, in: history ?? [])
+                if !Task.isCancelled { (said, searchCut) = (r.found, r.cut) }
+            } catch {
+                if !Task.isCancelled { said = [:]; searchError = (error as? ServiceError)?.message ?? error.localizedDescription }
+            }
+        }
     }
 }
 
@@ -607,6 +629,7 @@ private struct SessionRow: View {
     @Environment(AppStore.self) private var store
     let row: SessionsCard.Row
     let project: Project
+    var said: TranscriptSearch.Match? = nil
     @State private var hovering = false
 
     var body: some View {
@@ -622,7 +645,10 @@ private struct SessionRow: View {
                     Spacer(minLength: 4)
                     Text(when(r)).font(Typo.ui(11)).foregroundStyle(Theme.text3).lineLimit(1)
                 }
-                if !r.prompt.isEmpty {
+                if let said {
+                    (Text(said.mine ? "You: " : "Agent: ").foregroundStyle(Theme.text3) + Text(said.text) + Text(said.count > 1 ? "  +\(said.count - 1) more" : "").foregroundStyle(Theme.text3))
+                        .font(Typo.ui(12)).foregroundStyle(Theme.body).lineLimit(2)
+                } else if !r.prompt.isEmpty {
                     Text("“\(r.prompt)”").font(Typo.ui(12)).foregroundStyle(Theme.text2).lineLimit(1)
                 }
                 HStack(spacing: 10) {
@@ -820,12 +846,12 @@ private struct CommitsCard: View {
     @State private var loading = false
     @State private var gitError: String?
 
-    private var repos: [Project] { (store.git[project.id]?.isRepo == true ? [project] : []) + store.children(of: project.id) }
+    private var repos: [Project] { (store.git[project.id]?.isRepo == true ? [project] : []) + store.repositories(of: project.id) }
 
     var body: some View {
         let g = store.git[project.id]
         // A folder of repositories shows all their commits together, each tagged with its repo.
-        let kids = store.children(of: project.id)
+        let kids = store.repositories(of: project.id)
         var seen = Set<String>()
         let merged: [(GitCommit, Project)] = repos.flatMap { r in ((store.git[r.id]?.commits ?? []) + (older[r.id] ?? [])).map { ($0, r) } }
             .filter { seen.insert($0.0.hash).inserted }
@@ -1025,7 +1051,7 @@ private struct GitHubCard: View {
     let project: Project
     @State private var tab = "prs"
 
-    private var kids: [Project] { store.children(of: project.id) }
+    private var kids: [Project] { store.repositories(of: project.id) }
 
     /// This project's GitHub, or its nested repositories' merged (each row tagged).
     private var state: GitHubState {
@@ -1059,6 +1085,7 @@ private struct GitHubCard: View {
                     SegmentedControl(options: [("prs", "PRs \(prs.count)"), ("runs", "Pipelines \(runs.count)")], selection: $tab, height: 22, fontSize: 11)
                         .fixedSize()
                     if kids.isEmpty {
+                        if !project.isSample { IconButton(symbol: "plus", label: "New pull request", size: 22, iconSize: 10.5) { store.sheet = .newPullRequest(project.id) } }
                         IconButton(symbol: "arrow.up.right.square", label: "Open on GitHub", size: 22, iconSize: 10.5) { open("https://github.com/\(repo)\(tab == "runs" ? "/actions" : "/pulls")") }
                     }
                 }
@@ -1106,7 +1133,7 @@ private struct GitHubCard: View {
         case .notInstalled:
             message("Install the GitHub CLI to see pull requests and pipelines.", action: "Install gh") { terminal("brew install gh && gh auth login") }
         case .signedOut:
-            message("Sign in to GitHub with the GitHub CLI. Brix uses that sign-in and only reads.", action: "Sign In") { store.customizeTab = "accounts"; store.go(.customize) }
+            message("Sign in to GitHub with the GitHub CLI. Brix uses that sign-in, and changes nothing there unless you press a button for it.", action: "Sign In") { store.customizeTab = "accounts"; store.go(.customize) }
         case .noRepo:
             message("No GitHub remote in this repo. Set one in Project Settings.", action: "Set Repository") {
                 store.projectSettingsSection = "General"; store.route = .projectSettings(project.id)
@@ -1145,7 +1172,8 @@ private struct GitHubCard: View {
         case .pending: ("circle.dotted", Theme.amber)
         case .none: ("circle", Theme.text3)
         }
-        return Button { open(p.url) } label: {
+        let owner = owner(p.url)
+        return Button { if let owner, !owner.isSample { store.sheet = .pullRequest(owner.id, p) } else { open(p.url) } } label: {
             HStack(spacing: 9) {
                 Image(systemName: icon).font(.system(size: 11)).foregroundStyle(color).frame(width: 14)
                 VStack(alignment: .leading, spacing: 2) {
@@ -1168,7 +1196,8 @@ private struct GitHubCard: View {
             .rowBackground(selected: false, radius: 7)
         }
         .buttonStyle(.hand)
-        .help("Open #\(p.number) on GitHub")
+        .help("Review #\(p.number)")
+        .contextMenu { Button("Open on GitHub") { open(p.url) } }
     }
 
     private func review(_ d: String?) -> (String, Color)? {
@@ -1188,7 +1217,9 @@ private struct GitHubCard: View {
         case .other: ("minus.circle", Theme.text3)
         }
         let took = r.updatedAt.timeIntervalSince(r.createdAt)
-        return Button { open(r.url) } label: {
+        let again = r.result == .failed ? owner(r.url).flatMap { $0.isSample ? nil : $0 } : nil
+        return HStack(spacing: 6) {
+            Button { open(r.url) } label: {
             HStack(spacing: 9) {
                 Image(systemName: icon).font(.system(size: 11)).foregroundStyle(color).frame(width: 14)
                 VStack(alignment: .leading, spacing: 2) {
@@ -1211,6 +1242,13 @@ private struct GitHubCard: View {
         }
         .buttonStyle(.hand)
         .help("Open this run on GitHub")
+            if let again { SubtleButton(title: "Rerun Failed", height: 24) { store.onGitHub(again.id, .rerunFailed(r.databaseId)) }.padding(.trailing, 6) }
+        }
+    }
+
+    /// The repository a pull request or run belongs to.
+    private func owner(_ url: String) -> Project? {
+        ([project] + kids).first { if case .ready(let repo, _, _) = store.github[$0.id] ?? .loading { url.lowercased().hasPrefix("https://github.com/\(repo.lowercased())/") } else { false } }
     }
 
     private func open(_ url: String) {
@@ -1230,7 +1268,7 @@ private struct RepositoriesCard: View {
     let project: Project
 
     var body: some View {
-        let kids = store.children(of: project.id)
+        let kids = store.repositories(of: project.id)
         VStack(spacing: 0) {
             CardHeader(title: "Repositories", count: "\(kids.count)") {
                 Spacer(minLength: 0)
@@ -1390,7 +1428,7 @@ private struct InstructionsCard: View {
             ws.focus(session: s.id)
             Task {
                 if s.isLive { try? await Task.sleep(nanoseconds: 2_500_000_000) }
-                store.sendInput(s.id, prompt)
+                store.sendInput(s.id, prompt, first: true)
             }
         }
     }

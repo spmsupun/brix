@@ -38,6 +38,7 @@ extension MCPTools {
                 get: { $0.accent.rawValue }, set: { $0.accent = try choice($1, AccentChoice.self) }),
         Setting(key: "appearance", about: "system, dark or light", get: { $0.appearance.rawValue }, set: { $0.appearance = try choice($1, AppearanceMode.self) }),
         Setting(key: "density", about: "compact, comfortable or large", get: { $0.density.rawValue }, set: { $0.density = try choice($1, Density.self) }),
+        Setting(key: "text_size", about: "standard, large or larger", get: { $0.textSize.rawValue }, set: { $0.textSize = try choice($1, TextSize.self) }),
         Setting(key: "spacing", about: "Panel spacing: seamless, islands or airy", get: { $0.spacing.rawValue }, set: { $0.spacing = try choice($1, IslandSpacing.self) }),
         Setting(key: "interface_font", about: "\(UIFontChoice.allCases.map(\.rawValue).joined(separator: ", "))", get: { $0.uiFont.rawValue }, set: { $0.uiFont = try choice($1, UIFontChoice.self) }),
         Setting(key: "code_font", about: "Font family for code, terminals and SQL; empty for SF Mono", get: { $0.codeFont }, set: { $0.codeFont = $1 }),

@@ -41,7 +41,7 @@ Underneath: what needs you since your last visit (agents waiting, failed builds,
 <td width="50%" valign="top">
 
 ### Agents, side by side
-Start Claude Code, Codex, Gemini CLI, OpenCode or any CLI agent in a project. Brix reads each agent's screen to know when it is working, done, or asking you something, and puts a chip in the status bar so you never miss a question. Split panes like Chrome tabs: drag a tab onto a pane to split it, any way you like.
+Start Claude Code, Codex, Gemini CLI, OpenCode or any CLI agent in a project. Brix reads each agent's screen to know when it is working, done, or asking you something, and puts a chip in the status bar so you never miss a question; ⌘J jumps to the next one. Give an agent its own branch and folder, so it never touches the files you have open. Split panes like Chrome tabs: drag a tab onto a pane to split it, any way you like.
 
 </td>
 <td width="50%" valign="top">
@@ -69,7 +69,7 @@ Each connection has an **agent access** level: no access, schema only, read data
 <td valign="top">
 
 ### SSH, Docker and Git, in reach
-SSH hosts from your `~/.ssh/config` with a remote file browser. Docker containers, stacks, volumes and images, local or on a server. Git status, a fast native diff, staging and commits, plus GitHub pull requests and running pipelines through `gh`, even with several GitHub accounts.
+SSH hosts from your `~/.ssh/config` with a remote file browser. Docker containers, stacks, volumes and images, local or on a server. Git status, a fast native diff, staging by file or by line, stashes and conflicts, plus GitHub pull requests and pipelines through `gh`, even with several GitHub accounts.
 
 </td>
 <td valign="top">
@@ -82,8 +82,8 @@ Paste a connection URL, a `.env` line, a `psql` command or a compose service and
 </table>
 
 <p align="center">
-  <img src="docs/screenshots/workspace.png" alt="A project workspace with an agent, a source control panel, a database table tab and the record inspector">
-  <br><sub>A project workspace: an agent at work, source control, a table opened from the project's database and its record panel.</sub>
+  <img src="docs/screenshots/workspace.png" alt="A project workspace with a terminal, an agent, a code editor, the file explorer and source control">
+  <br><sub>A project workspace: a terminal, an agent and your code side by side, with files and source control on the right.</sub>
 </p>
 
 <table>

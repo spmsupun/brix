@@ -100,7 +100,7 @@ struct AddPanelMenu: View {
             }
         ]
         let project: [(PanelKind, String, String)] = [
-            (.explorer, "EX", "Files and folders"), (.sourceControl, "SC", "Changes, commit, history"), (.inspector, "IN", "Details for the selection"),
+            (.explorer, "EX", "Files and folders"), (.search, "SR", "Find text in every file"), (.sourceControl, "SC", "Changes, commit, history"), (.inspector, "IN", "Details for the selection"),
             (.connections, "CN", "Linked hosts and databases"), (.record, "RC", "The selected row of a table or query"),
             (.notes, "NT", "Scratchpad saved with the project"), (.logs, "LG", "Tail a file here or on a linked host")
         ] + (pane == nil ? [] : [(.plan, "PL", "The current agent's plan"), (.agentFiles, "AF", "Files the current agent changed")])
@@ -130,7 +130,7 @@ struct AddPanelMenu: View {
                         badge: "DK", color: Theme.text2, tint: Color.white(0.06)) {
             if docker.isEmpty { store.route = .projectSettings(ws.projectID) } else if let pane { ws.placeTab(GridItemID.panel(.docker), in: pane) } else { ws.layout.add(.docker, to: side) }
         })
-        out.append(Item(id: "browser", group: "Linked resources", title: "Browser preview", sub: "localhost:3000", badge: "WEB", color: Theme.text2, tint: Color.white(0.06)) {
+        out.append(Item(id: "browser", group: "Linked resources", title: "Browser preview", sub: ws.previewURLs.first ?? "Your site beside the agent", badge: "WEB", color: Theme.text2, tint: Color.white(0.06)) {
             if let pane { ws.placeTab(GridItemID.panel(.browser), in: pane) } else { ws.layout.add(.browser, to: side) }
         })
         return out

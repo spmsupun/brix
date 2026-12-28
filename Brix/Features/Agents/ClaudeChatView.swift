@@ -129,6 +129,7 @@ struct ClaudeChatView: View {
         }
         .onAppear {
             focused = true
+            LaunchGate.shared.startNow(chat.sessionID)
             if let pasteMonitor { NSEvent.removeMonitor(pasteMonitor) }
             // ⌘V with an image on the clipboard attaches it; text pastes as usual.
             // Only in the key window, where this chat's editor has focus.
@@ -382,8 +383,8 @@ struct ClaudeChatView: View {
             VStack(alignment: .leading, spacing: 8) {
                 ZStack(alignment: .topLeading) {
                     if draft.isEmpty {
-                        Text(chat.exited != nil ? "This session has ended." : "Reply to Claude…")
-                            .font(Typo.ui(13)).foregroundStyle(Theme.text3).padding(.leading, 5).allowsHitTesting(false)
+                        Text(chat.exited != nil ? "This session has ended." : chat.nextPrompt.isEmpty ? "Reply to Claude…" : chat.nextPrompt + "   ⇥ to use")
+                            .font(Typo.ui(13)).foregroundStyle(Theme.text3).lineLimit(3).padding(.leading, 5).allowsHitTesting(false)
                     }
                     TextEditor(text: $draft)
                         .noWritingTools()
@@ -403,6 +404,7 @@ struct ClaudeChatView: View {
                             // ⇧⇥ cycles the mode, as in the terminal.
                             if press.modifiers.contains(.shift) { cycleMode(); return .handled }
                             if mention != nil, let f = chat.fileMatches.first { pickFile(f); return .handled }
+                            if draft.isEmpty, !chat.nextPrompt.isEmpty { draft = chat.nextPrompt; return .handled }
                             guard let first = suggestions.first else { return .ignored }
                             draft = "/" + first.name + " "
                             return .handled
@@ -439,6 +441,11 @@ struct ClaudeChatView: View {
                     .buttonStyle(.hand)
                     .disabled(chat.exited != nil)
                     .help("Attach images (or paste or drop them here)")
+                    PromptMenu(draft: draft) { p in
+                        draft += (draft.isEmpty || draft.last?.isWhitespace == true ? "" : "\n\n") + p
+                        focused = true
+                    }
+                    .disabled(chat.exited != nil)
                     MenuButton(items: modeMenu) { chip(footLabel(ClaudeChat.modes.first { $0.id == chat.permissionMode }?.name ?? chat.permissionMode,
                                                                  symbol: chat.permissionMode == "plan" ? "list.bullet.clipboard" : "hand.raised",
                                                                  tint: chat.permissionMode == "default" ? Theme.text2 : accent)) }

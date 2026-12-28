@@ -76,7 +76,7 @@ struct GridTab: View {
 
 /// Grid tab ids: session ids as they are, panels as "panel:<kind>[:resource]".
 enum GridItemID {
-    static let panelKinds: [PanelKind] = [.explorer, .sourceControl, .plan, .agentFiles, .inspector, .connections, .docker, .notes]
+    static let panelKinds: [PanelKind] = [.explorer, .search, .sourceControl, .plan, .agentFiles, .inspector, .connections, .docker, .notes]
     static let editor = "panel:editor"
 
     static func panel(_ k: PanelKind) -> String { "panel:\(k.rawValue)" }

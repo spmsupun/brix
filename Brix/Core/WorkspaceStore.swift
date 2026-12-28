@@ -33,6 +33,9 @@ final class WorkspaceStore {
     var gutter: [String: [GutterMark]] = [:]
     var cursor: (Int, Int) = (1, 1)
     var cursorPath: String?
+    /// A line to show in a file as soon as its text is there.
+    var jump: (path: String, line: Int)?
+    var search = ProjectSearch()
     private var watcher: AnyObject?
     /// Its folder watcher is running, so Git refreshes when the project changes.
     var watchesFiles: Bool { watcher != nil }
@@ -149,6 +152,7 @@ final class WorkspaceStore {
                         guard files else { return }
                         self?.loadTree()
                         self?.reloadOpenFiles()
+                        self?.search.changes += 1
                     }
                 }
             }
@@ -203,6 +207,14 @@ final class WorkspaceStore {
         app.library.recentFiles.insert(RecentFile(project: projectID, path: path, openedAt: Date()), at: 0)
         if app.library.recentFiles.count > 100 { app.library.recentFiles.removeLast() }
         app.inspector = .file(projectID, path)
+    }
+
+    /// Opens a file with one of its lines (1-based) selected.
+    func open(_ path: String, line: Int) {
+        // Rendered Markdown has no lines to go to.
+        if SyntaxLanguage.detect(path: path) == .markdown { state.markdownRendered = false }
+        jump = (path, line)
+        open(path)
     }
 
     private func placeFile(_ path: String, split: Bool = false) {

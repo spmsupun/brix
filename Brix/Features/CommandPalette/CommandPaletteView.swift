@@ -60,7 +60,7 @@ enum CommandCatalog {
                     store.openProject(p.id); store.workspace(for: p.id).layout.add(.database, to: .bottom, resource: d.id)
                 }
             }
-            for k in [PanelKind.explorer, .sourceControl, .terminal, .inspector, .connections, .notes, .docker, .logs] {
+            for k in [PanelKind.explorer, .search, .sourceControl, .terminal, .inspector, .connections, .browser, .notes, .docker, .logs] {
                 let has = store.workspaces[p.id]?.layout.contains(k) ?? false
                 action("toggle-\(k.rawValue)", "\(has ? "Hide" : "Show") \(k.title)", "Panel", "▤", key: k.toggleShortcut ?? "") {
                     store.openProject(p.id); store.workspace(for: p.id).layout.toggle(k)
@@ -78,6 +78,16 @@ enum CommandCatalog {
             action("save-preset", "Save layout as preset…", "Stores the current arrangement", "▦") { store.sheet = .savePreset(p.id) }
             action("project-settings", "Project settings: \(p.name)", "General, resources, layout, environment, agents", "⚙") { store.route = .projectSettings(p.id) }
         }
+        if let p { action("find-in-project", "Find in \(p.name)…", "Text in every file", "⌕", key: "⇧⌘F") { store.openProject(p.id); store.workspace(for: p.id).showSearch() } }
+        if !store.waitingSessions.isEmpty { action("next-waiting", "Next waiting agent", "\(store.waitingSessions.count) waiting for you", "!", key: "⌘J", color: Theme.amber, boost: 3) { store.revealNextWaiting() } }
+        if let p, !p.isSample, store.git[p.id]?.isRepo == true {
+            action("agent-worktree", "Agent on its own branch…", "A separate folder of \(p.name) for it to work in", "⎇") { store.sheet = .newWorktree(p.id) }
+            if store.git[p.id]?.isClean == false { action("stash", "Stash changes…", "Put \(p.name)'s changes away for now", "⎇") { store.sheet = .stash(p.id) } }
+            if case .ready = store.github[p.id] ?? .loading { action("new-pr", "New pull request…", "From \(store.git[p.id]?.branch ?? "this branch")", "⎇") { store.sheet = .newPullRequest(p.id) } }
+        }
+        for sp in store.library.prompts { action("prompt-\(sp.id)", "Prompt: \(sp.name)", String(sp.text.prefix(120)), "❝") { store.usePrompt(sp) } }
+        action("prompts", "Saved prompts…", "Keep prompts to use in any project", "❝") { store.sheet = .prompts(nil) }
+        action("new-project", "New project…", "Make a new folder (with Git) and add it to Brix", "+", key: "⇧⌘N") { store.sheet = .newProject }
         action("add-project", "Open project folder…", "Add a project to Brix", "+", key: "⌘O") { store.sheet = .addProject }
         action("add-host", "Add SSH host…", "Uses ~/.ssh config and agent", "+") { store.sheet = .editHost(nil) }
         action("add-db", "Add database…", "PostgreSQL, MySQL or SQLite", "+") { store.sheet = .editDatabase(nil) }

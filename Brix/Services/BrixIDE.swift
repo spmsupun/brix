@@ -72,15 +72,18 @@ final class BrixIDEServer {
     /// The port Claude sessions in this project (or one of its repositories) use.
     func port(for project: ProjectID?) -> UInt16? {
         guard let store, let p = project.flatMap(store.project) else { return nil }
-        return endpoints[p.parentID ?? p.id]?.port
+        return endpoints[Self.root(p)]?.port
     }
+
+    /// The project whose folder Claude is told about: a repository's parent, but a worktree itself.
+    nonisolated static func root(_ p: Project) -> ProjectID { p.worktreeOf != nil ? p.id : p.parentID ?? p.id }
 
     /// Starts, stops or updates listeners to match the setting and the projects.
     func sync(store: AppStore) {
         self.store = store
         guard store.settings.claudeIDE else { stopAll(); failed = []; return }
         if endpoints.isEmpty { token = UUID().uuidString.lowercased(); Self.sweep() }
-        let wanted = Dictionary(store.library.projects.filter { $0.parentID == nil && !$0.isSample }.map { ($0.id, $0.expandedPath) }, uniquingKeysWith: { a, _ in a })
+        let wanted = Dictionary(store.library.projects.filter { Self.root($0) == $0.id && !$0.isSample }.map { ($0.id, $0.expandedPath) }, uniquingKeysWith: { a, _ in a })
         for id in endpoints.keys where wanted[id] == nil { stop(id) }
         for (id, folder) in wanted where !failed.contains(id) {
             if let e = endpoints[id] {
@@ -437,7 +440,7 @@ final class BrixIDEServer {
     /// A Claude session is connected for this project (or its parent folder).
     func connected(in project: ProjectID?) -> Bool {
         guard connected > 0, let store, let p = project.flatMap(store.project) else { return false }
-        let top = p.parentID ?? p.id
+        let top = Self.root(p)
         return clients.values.contains { $0.project == top }
     }
 

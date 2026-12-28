@@ -2,7 +2,7 @@ import Foundation
 import CoreGraphics
 
 enum PanelKind: String, Codable, CaseIterable, Identifiable {
-    case explorer, sourceControl, terminal, agent, inspector, connections, docker, database, serverShell, logs, notes, browser, plan, agentFiles, remoteFiles, api
+    case explorer, sourceControl, terminal, agent, inspector, connections, docker, database, serverShell, logs, notes, browser, plan, agentFiles, remoteFiles, api, search
     /// A table or SQL console tab (tiles only), and the record of its selected row.
     case dataTab, record
     var id: String { rawValue }
@@ -25,6 +25,7 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
         case .agentFiles: "Agent Files"
         case .remoteFiles: "Server Files"
         case .api: "API"
+        case .search: "Search"
         case .dataTab: "Table"
         case .record: "Record"
         }
@@ -48,6 +49,7 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
         case .agentFiles: "doc.on.doc"
         case .remoteFiles: "externaldrive.connected.to.line.below"
         case .api: "network"
+        case .search: "magnifyingglass"
         case .dataTab: "tablecells"
         case .record: "list.bullet.rectangle"
         }
@@ -65,7 +67,7 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
     var defaultSide: DockSide {
         switch self {
         case .database: .left
-        case .explorer, .sourceControl, .inspector, .connections, .notes, .browser, .plan, .agentFiles, .remoteFiles, .record: .right
+        case .explorer, .sourceControl, .inspector, .connections, .notes, .browser, .plan, .agentFiles, .remoteFiles, .record, .search: .right
         case .terminal, .agent, .serverShell, .logs, .docker, .dataTab, .api: .bottom
         }
     }
@@ -77,6 +79,7 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
         case .terminal: "⌥⌘J"
         case .inspector: "⌥⌘I"
         case .connections: "⌥⌘L"
+        case .search: "⇧⌘F"
         default: nil
         }
     }

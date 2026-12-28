@@ -45,8 +45,14 @@ targets:
         CFBundleName: "$(BRIX_APP_NAME)"
         BrixDataFolder: "$(BRIX_APP_NAME)"
         BrixKeychainService: "$(BRIX_KEYCHAIN_SERVICE)"
-        CFBundleShortVersionString: "0.1.0-beta.25"
-        CFBundleVersion: "192"
+        CFBundleShortVersionString: "0.1.0-beta.26"
+        CFBundleVersion: "194"
+        # `brix .`, folders dropped on the Dock icon, and Open With.
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Folder
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.folder]
         LSApplicationCategoryType: public.app-category.developer-tools
         LSMinimumSystemVersion: "14.0"
         NSHumanReadableCopyright: "© 2026 Supun Praneeth. MIT License."

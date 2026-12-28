@@ -521,7 +521,8 @@ struct DWConsolePane: View {
                                 store.runConsole(tabID, .caret)
                             }
                         },
-                        onTab: { store.acceptGhost(tabID) })
+                        onTab: { store.acceptGhost(tabID) },
+                        completions: { text, caret in store.database(t.connectionID).flatMap { store.sqlCompletions(text, caret, connection: $0, schema: t.schema) } })
             .overlay(alignment: .bottomLeading) { if let g = t.ghost { ghost(g) } }
     }
 

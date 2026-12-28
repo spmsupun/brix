@@ -44,6 +44,8 @@ struct Project: Codable, Identifiable, Hashable {
     /// A repository inside another project's folder (frontend, backend…): shown
     /// nested under that project.
     var parentID: ProjectID? = nil
+    /// The project this is a Git worktree of: the same repository on another branch, in its own folder.
+    var worktreeOf: ProjectID? = nil
     /// Overview cards turned off for this project (OverviewCard raw values).
     var hiddenCards: [String] = []
 
@@ -392,6 +394,7 @@ extension Project {
         githubAccount = try? c.decodeIfPresent(String.self, forKey: .githubAccount)
         githubAccountSeen = try? c.decodeIfPresent(String.self, forKey: .githubAccountSeen)
         parentID = try? c.decodeIfPresent(ProjectID.self, forKey: .parentID)
+        worktreeOf = try? c.decodeIfPresent(ProjectID.self, forKey: .worktreeOf)
         hiddenCards = (try? c.decodeIfPresent([String].self, forKey: .hiddenCards)) ?? []
     }
 }
@@ -769,6 +772,25 @@ struct GitBranch: Codable, Identifiable, Hashable {
     var lastCommit: String = ""
 }
 
+struct GitStash: Codable, Identifiable, Hashable {
+    var id: String { hash }
+    var hash: String
+    var message: String
+    var date: Date
+}
+
+enum GitOperation: String, Codable {
+    case merge, rebase, cherryPick = "cherry-pick", revert
+    var label: String {
+        switch self {
+        case .merge: "Merging"
+        case .rebase: "Rebasing"
+        case .cherryPick: "Cherry-picking"
+        case .revert: "Reverting"
+        }
+    }
+}
+
 struct GitRepoState: Codable, Equatable {
     var branch: String
     var ahead: Int
@@ -778,6 +800,9 @@ struct GitRepoState: Codable, Equatable {
     var branches: [GitBranch]
     var remote: String = "origin"
     var isRepo: Bool = true
+    var stashes: [GitStash] = []
+    /// A merge, rebase, cherry-pick or revert that stopped halfway.
+    var operation: GitOperation? = nil
 
     var staged: [GitFileChange] { changes.filter(\.staged) }
     var unstaged: [GitFileChange] { changes.filter { !$0.staged } }
@@ -803,6 +828,14 @@ struct FileDiff: Identifiable, Hashable {
     var add: Int
     var del: Int
     var lines: [DiffLine]
+    /// Git's own text, to stage or discard some of its lines. Empty when that can't be done.
+    var raw = ""
+
+    /// The hunk a line is in, header included.
+    func hunk(at i: Int) -> Set<Int> {
+        guard lines.indices.contains(i), let start = lines[...i].lastIndex(where: { $0.kind == .hunk }) else { return [] }
+        return Set(start..<(lines[(start + 1)...].firstIndex { $0.kind == .hunk } ?? lines.count))
+    }
 }
 
 // MARK: - Terminals and agents

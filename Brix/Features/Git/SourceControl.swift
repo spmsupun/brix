@@ -58,6 +58,7 @@ struct SourceControlPanel: View {
                     .padding(6)
                 }
             }
+            StashList(projectID: ws.projectID, stashes: g.stashes)
             RecentCommits(ws: ws, commits: Array(g.commits.prefix(3)))
         }
     }
@@ -100,6 +101,7 @@ struct BranchSyncRow: View {
 
     var body: some View {
         VStack(spacing: 6) {
+            GitOperationBanner(projectID: projectID, git: git)
             MenuButton(items: branchMenu) {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.triangle.branch").font(.system(size: 11))
@@ -129,9 +131,16 @@ struct BranchSyncRow: View {
             MenuSpec(title: b.name, checked: b.isCurrent) { if !b.isCurrent { store.switchBranch(projectID, to: b.name) } }
         }
         items += [.separator, MenuSpec(title: "New Branch…", symbol: "plus") { store.sheet = .newBranch(projectID) }]
+        let real = store.project(projectID)?.isSample == false
+        if real { items.append(MenuSpec(title: "Agent on Its Own Branch…", symbol: "arrow.triangle.branch") { store.sheet = .newWorktree(projectID) }) }
         let others = git.branches.filter { !$0.isCurrent && !$0.isRemote }
         if !others.isEmpty {
+            if real { items.append(MenuSpec(title: "Merge into \(git.branch)", children: others.map { b in MenuSpec(title: b.name) { store.requestMerge(projectID, branch: b.name) } })) }
             items.append(MenuSpec(title: "Delete Branch", children: others.map { b in MenuSpec(title: b.name) { store.requestDeleteBranch(projectID, name: b.name) } }))
+        }
+        if real {
+            items += [.separator, MenuSpec(title: "Stash Changes…", symbol: "tray.and.arrow.down", enabled: !git.isClean && git.operation == nil) { store.sheet = .stash(projectID) }]
+            if case .ready = store.github[projectID] ?? .loading { items.append(MenuSpec(title: "New Pull Request…", symbol: "arrow.triangle.pull") { store.sheet = .newPullRequest(projectID) }) }
         }
         return items
     }
@@ -267,7 +276,7 @@ struct ChangeRow: View {
             if change.conflict {
                 Text("Conflict").font(Typo.ui(10, .semibold)).foregroundStyle(Theme.red)
                     .padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(Theme.red.opacity(0.12)))
-                    .help("Merge conflict: fix the conflict markers, then stage to mark it resolved")
+                    .help("Merge conflict: click to settle it")
             }
             if hovering && !showCheckbox {
                 IconButton(symbol: "arrow.uturn.backward", label: "Discard changes", size: 20, iconSize: 10) { store.requestDiscard(ws.projectID, [change.path]) }
@@ -284,6 +293,7 @@ struct ChangeRow: View {
         .clickable().onTapGesture {
             ws.state.reviewFile = change.id
             ws.state.selection = change.path
+            if change.conflict, !showCheckbox { ws.layout.centre = .review; return }
             store.inspector = .file(ws.projectID, change.path)
             if ws.layout.centre != .review && !showCheckbox {
                 if change.status == .D { ws.layout.centre = .review } else { ws.open(change.path) }

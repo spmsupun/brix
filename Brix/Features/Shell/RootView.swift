@@ -171,6 +171,7 @@ struct SheetRouter: View {
     @ViewBuilder private var router: some View {
         switch sheet {
         case .addProject: AddProjectSheet()
+        case .newProject: AddProjectSheet(startNew: true)
         case .editHost(let h): HostEditorSheet(existing: h)
         case .editDatabase(let d): DatabaseEditorSheet(existing: d)
         case .addDocker: AddDockerSheet()
@@ -178,6 +179,11 @@ struct SheetRouter: View {
         case .newFile(let p, let dir, let parent): NewFileSheet(projectID: p, isDirectory: dir, parent: parent)
         case .renameFile(let p, let path): RenameFileSheet(projectID: p, path: path)
         case .newBranch(let p): NewBranchSheet(projectID: p)
+        case .newWorktree(let p): NewWorktreeSheet(projectID: p)
+        case .stash(let p): StashSheet(projectID: p)
+        case .prompts(let t): PromptsSheet(start: t)
+        case .newPullRequest(let p): NewPullRequestSheet(projectID: p)
+        case .pullRequest(let p, let pr): PullRequestSheet(projectID: p, pr: pr)
         case .renameSession(let s): RenameSessionSheet(sessionID: s)
         case .renamePanel(let p, let id): RenamePanelSheet(projectID: p, panelID: id)
         case .chooseAgent(let p): ChooseAgentSheet(projectID: p)
@@ -218,13 +224,20 @@ struct StatusBar: View {
 
     @ViewBuilder private var agents: some View {
         let c = chips
-        // Empty unless an agent is waiting for you.
-        if !c.isEmpty {
-            ForEach(c.prefix(4)) { s in AgentChip(session: s) }
-            if c.count > 4 {
-                Button { store.route = .terminals } label: { Text("+\(c.count - 4)").padding(.horizontal, 8).frame(height: 20).background(RoundedRectangle(cornerRadius: 6).fill(Color.white(0.05))) }
+        // Empty unless an agent is waiting for you. Home lists them itself.
+        if !c.isEmpty, store.route != .overview {
+            // As many as fit; the rest are counted.
+            ViewThatFits(in: .horizontal) { ForEach([4, 3, 2, 1, 0], id: \.self) { n in chips(c, n) } }
+        }
+    }
+
+    private func chips(_ c: [TerminalSession], _ n: Int) -> some View {
+        HStack(spacing: 4) {
+            ForEach(c.prefix(n)) { s in AgentChip(session: s) }
+            if c.count > n {
+                Button { store.route = .terminals } label: { Text(n == 0 ? "\(c.count) waiting" : "+\(c.count - n)").foregroundStyle(n == 0 ? Theme.onAccent : Theme.text2).padding(.horizontal, 8).frame(height: 20).background(RoundedRectangle(cornerRadius: 6).fill(n == 0 ? Theme.amber : Color.white(0.05))) }
                     .buttonStyle(.hand)
-                    .help(c.dropFirst(4).map { store.displayTitle($0) }.joined(separator: "\n"))
+                    .help(c.dropFirst(n).map { store.displayTitle($0) }.joined(separator: "\n"))
             }
         }
     }

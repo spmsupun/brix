@@ -57,6 +57,12 @@ enum Route: Hashable, Codable {
 }
 
 /// Everything the user saves, minus secrets. Persisted as library.json.
+struct SavedPrompt: Codable, Identifiable, Hashable {
+    var id = UUID().uuidString
+    var name: String
+    var text: String
+}
+
 struct Library: Codable {
     /// Format of library.json, saved with it; bumped when a change can't be read
     /// by older builds. A file from a newer build isn't saved over unasked.
@@ -69,6 +75,8 @@ struct Library: Codable {
     var links = ProjectLinks()
     var recentFiles: [RecentFile] = []
     var customPresets: [CustomPreset] = []
+    /// Prompts kept to use again, in any project.
+    var prompts: [SavedPrompt] = []
     var defaultLayout: DockLayout = .preset(.code)
     var queryHistory: [QueryHistoryEntry] = []
     var hasOnboarded = false
@@ -102,7 +110,7 @@ struct Library: Codable {
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, projects, hosts, databases, docker, links, recentFiles, customPresets, defaultLayout, queryHistory, hasOnboarded,
              openProjects, notificationsAsked, guideSeen, notices, globalSessions, stacks, globalTree, manualProjectOrder, activity, builds,
-             daily, lastHomeVisit, dismissedRepos
+             daily, lastHomeVisit, dismissedRepos, prompts
     }
 
     init() {}
@@ -121,6 +129,7 @@ struct Library: Codable {
         links = try c.decodeIfPresent(ProjectLinks.self, forKey: .links) ?? ProjectLinks()
         skipped += links.skippedOnLoad
         customPresets = try c.decodeEach(CustomPreset.self, forKey: .customPresets, skipped: &skipped)
+        prompts = c.contains(.prompts) ? try c.decodeEach(SavedPrompt.self, forKey: .prompts, skipped: &skipped) : []
         stacks = try c.decodeEach(ComposeStack.self, forKey: .stacks, skipped: &skipped)
         skippedOnLoad = skipped
         // Convenience state: fall back to defaults.
@@ -230,6 +239,8 @@ struct Confirmation: Identifiable {
 
 enum ActiveSheet: Identifiable {
     case addProject
+    /// Add Project, starting with a new folder to name.
+    case newProject
     case editHost(SSHHost?)
     case editDatabase(DatabaseConnection?)
     case addDocker
@@ -242,6 +253,13 @@ enum ActiveSheet: Identifiable {
     case newFile(ProjectID, isDirectory: Bool, parent: String)
     case renameFile(ProjectID, path: String)
     case newBranch(ProjectID)
+    /// A worktree on a new branch, with an agent in it.
+    case newWorktree(ProjectID)
+    case stash(ProjectID)
+    /// Saved prompts; with text, starts a new one from it.
+    case prompts(String?)
+    case newPullRequest(ProjectID)
+    case pullRequest(ProjectID, GitHubPR)
     case renameSession(String)
     case renamePanel(ProjectID, String)
     /// Copy tables from a connection; optionally starting at a schema and tables.
@@ -250,6 +268,7 @@ enum ActiveSheet: Identifiable {
     var id: String {
         switch self {
         case .addProject: "addProject"
+        case .newProject: "newProject"
         case .editHost(let h): "host-\(h?.id ?? "new")"
         case .editDatabase(let d): "db-\(d?.id ?? "new")"
         case .addDocker: "docker"
@@ -261,6 +280,11 @@ enum ActiveSheet: Identifiable {
         case .newFile(let p, let d, let parent): "new-\(p)-\(d)-\(parent)"
         case .renameFile(let p, let path): "rename-\(p)-\(path)"
         case .newBranch(let p): "branch-\(p)"
+        case .newWorktree(let p): "worktree-\(p)"
+        case .stash(let p): "stash-\(p)"
+        case .prompts: "prompts"
+        case .newPullRequest(let p): "newpr-\(p)"
+        case .pullRequest(let p, let pr): "pr-\(p)-\(pr.number)"
         case .renameSession(let s): "session-\(s)"
         case .renamePanel(let p, let id): "panel-\(p)-\(id)"
         case .copyDatabase(let d, let s, let t): "copy-\(d)-\(s ?? "")-\(t?.joined(separator: ",") ?? "")"

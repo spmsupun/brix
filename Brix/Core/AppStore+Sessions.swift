@@ -264,8 +264,9 @@ extension AppStore {
         }
     }
 
-    /// Input from a mock terminal's prompt line or Brix sending a prompt.
-    func sendInput(_ id: String, _ text: String, images: [ClaudeChat.Attachment] = []) {
+    /// Input from a mock terminal's prompt line or Brix sending a prompt. `first`: the prompt a
+    /// new agent starts with, which waits for any question it opens with.
+    func sendInput(_ id: String, _ text: String, images: [ClaudeChat.Attachment] = [], first: Bool = false) {
         guard let i = sessions.firstIndex(where: { $0.id == id }) else { return }
         let s = sessions[i]
         if let chat = ClaudeChatRegistry.shared.chat(id) {
@@ -274,7 +275,7 @@ extension AppStore {
             return
         }
         if s.isLive {
-            TerminalRegistry.shared.send(id, text: text + "\r")
+            TerminalRegistry.shared.type(id, text: text + "\r", first: first)
             if s.kind == .agent {
                 if sessions[i].task.isEmpty { sessions[i].task = String(text.prefix(120)) }
                 TerminalRegistry.shared.markWorking(id)
@@ -346,13 +347,13 @@ extension AppStore {
         guard let i = sessions.firstIndex(where: { $0.id == id }) else { return }
         let old = sessions[i].state
         sessions[i].state = state
-        guard old != state, sessions[i].kind == .agent else { return }
         if resuming.contains(id) {
             // Reloading after a restart: it settles back where it was, nothing new to see.
             if state != .running { resuming.remove(id) }
-            updateDockBadge()
+            if old != state { updateDockBadge() }
             return
         }
+        guard old != state, sessions[i].kind == .agent else { return }
         if state == .running, !sessions[i].markedUnread {
             sessions[i].unseen = false
         } else if (old == .running || state == .needsInput || state == .finished), !isWatching(id) {
@@ -368,9 +369,12 @@ extension AppStore {
         }
         let pname = s.projectID.flatMap(project)?.name ?? s.title
         if state == .needsInput, settings.notifyNeedsInput {
-            AgentNotifier.shared.notify(title: "\(pname) needs your input", body: s.lastOutput.isEmpty ? "\(s.title) is waiting for a reply." : s.lastOutput, sessionID: id, sound: settings.notifySound, store: self)
+            let ask = permission(id)
+            AgentNotifier.shared.notify(title: "\(pname) needs your input", body: ask?.text ?? (s.lastOutput.isEmpty ? "\(s.title) is waiting for a reply." : s.lastOutput), sessionID: id,
+                                        answer: ask.map { .permission(key: $0.key) } ?? .none, sound: settings.notifySound, store: self)
         } else if state == .idle, old == .running, settings.notifyNeedsInput {
-            AgentNotifier.shared.notify(title: "\(pname): \(s.title) is done", body: s.lastOutput.isEmpty ? "Waiting for your next message." : s.lastOutput, sessionID: id, sound: settings.notifySound, store: self)
+            AgentNotifier.shared.notify(title: "\(pname): \(s.title) is done", body: s.lastOutput.isEmpty ? "Waiting for your next message." : s.lastOutput, sessionID: id,
+                                        answer: .reply, sound: settings.notifySound, store: self)
         } else if state == .finished, settings.notifyFinished {
             AgentNotifier.shared.notify(title: "\(pname): session finished", body: s.task.isEmpty ? "\(s.title) exited." : s.task, sessionID: id, sound: settings.notifySound, store: self)
         }
@@ -442,6 +446,51 @@ extension AppStore {
         focusedSessionID = id
         inspector = .session(id)
         markSeen(id, opened: true)
+    }
+
+    /// The next agent waiting for you, after the one you're on; with none waiting,
+    /// the next one that finished and you haven't looked at.
+    func revealNextWaiting() {
+        let unread = sessions.filter { $0.kind == .agent && $0.unseen }
+        guard let next = Self.next(after: focusedSessionID, in: waitingSessions.map(\.id)) ?? Self.next(after: focusedSessionID, in: unread.map(\.id)) else {
+            toast(.info, "No agent is waiting for you")
+            return
+        }
+        reveal(session: next)
+    }
+
+    /// The entry after `current` in a list that wraps around; the first when it isn't in it.
+    nonisolated static func next(after current: String?, in ids: [String]) -> String? {
+        guard let i = current.flatMap(ids.firstIndex) else { return ids.first }
+        return ids.count > 1 ? ids[(i + 1) % ids.count] : nil
+    }
+
+    // MARK: Answering from a notification
+
+    /// What an agent is asking permission for, in full, when a plain yes or no answers it.
+    /// `key` names this very request, so an answer given late never lands on another one.
+    func permission(_ id: String) -> (key: String, text: String)? {
+        guard session(id)?.state == .needsInput else { return nil }
+        if let chat = ClaudeChatRegistry.shared.chat(id) {
+            guard let a = chat.asks.first, a.questions.isEmpty, a.tool != "ExitPlanMode", a.diff == nil else { return nil }
+            var parts: [String] = []
+            for t in [a.title.isEmpty ? a.tool : a.title, a.summary, a.detail, a.reason, a.blockedPath] where !t.isEmpty && !parts.contains(t) { parts.append(t) }
+            return (a.id, parts.joined(separator: "\n"))
+        }
+        return TerminalRegistry.shared.view(id)?.permissionOnScreen().map { ($0, $0) }
+    }
+
+    /// False when that request isn't the one on screen any more.
+    func answerPermission(_ id: String, key: String, allow: Bool) -> Bool {
+        guard permission(id)?.key == key else { return false }
+        if let chat = ClaudeChatRegistry.shared.chat(id), let a = chat.asks.first {
+            if allow { chat.allow(a) } else { chat.deny(a) }
+        } else {
+            // "Yes" is the highlighted choice (checked above); Escape turns it down.
+            TerminalRegistry.shared.send(id, text: allow ? "\r" : "\u{1b}")
+        }
+        markSeen(id, opened: true)
+        return true
     }
 
     /// A path shown in a local terminal, as it exists on disk: relative ones are
@@ -688,6 +737,8 @@ extension AppStore {
         sessions[i].envDatabases = d.envDatabases == true
         guard d.kind == .agent else { return }
         resuming.insert(id)
+        // It may still be waiting its turn to start: not working until its screen says so.
+        sessions[i].state = .idle
         // A reload that never settles (no idle screen) stops being quiet after a minute.
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 60_000_000_000)
@@ -697,6 +748,10 @@ extension AppStore {
 
     func restoreSessionsAtLaunch() {
         guard !globalRestored, !restoreDisabled else { return }
+        LaunchGate.shared.hold { restoreSaved() }
+    }
+
+    private func restoreSaved() {
         // Restarting doesn't move the focus to whichever session came back last.
         let focused = focusedSessionID
         defer { focusedSessionID = focused }

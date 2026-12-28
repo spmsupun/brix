@@ -5,6 +5,8 @@ import AppKit
 struct AddProjectSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    /// Opens straight into naming a new folder (New Project…).
+    var startNew = false
     @State private var url: URL?
     @State private var detected: AppStore.DetectedProject?
     @State private var error: String?
@@ -47,6 +49,8 @@ struct AddProjectSheet: View {
         }
         .frame(width: 600, height: detected == nil ? 260 : 640)
         .background(Theme.sheet)
+        // After the sheet is up, so the panel sits over it. Cancelling the panel closes it too.
+        .task { if startNew, url == nil, !create() { dismiss() } }
     }
 
     private var folderRow: some View {
@@ -112,7 +116,8 @@ struct AddProjectSheet: View {
     }
 
     /// A brand-new project: name a folder, Brix makes it and starts a Git repository in it.
-    private func create() {
+    @discardableResult
+    private func create() -> Bool {
         let panel = NSSavePanel()
         panel.title = "New Project"
         panel.prompt = "Create"
@@ -121,7 +126,7 @@ struct AddProjectSheet: View {
         panel.nameFieldStringValue = "new-project"
         panel.canCreateDirectories = true
         panel.directoryURL = URL(fileURLWithPath: NSHomeDirectory() + "/Developer")
-        guard panel.runModal() == .OK, let u = panel.url else { return }
+        guard panel.runModal() == .OK, let u = panel.url else { return false }
         // The panel offers "Replace" for a folder that's already there: use it as it is.
         var isDir: ObjCBool = false
         let existed = FileManager.default.fileExists(atPath: u.path, isDirectory: &isDir) && isDir.boolValue
@@ -132,7 +137,7 @@ struct AddProjectSheet: View {
                 self.error = "Couldn't create \(u.lastPathComponent): \(error.localizedDescription)"
                 url = nil
                 detected = nil
-                return
+                return true
             }
         }
         Task {
@@ -143,10 +148,11 @@ struct AddProjectSheet: View {
             }
             use(u)
         }
+        return true
     }
 
     /// Runs `git init`; nil when it worked, else what went wrong.
-    private static func gitInit(_ u: URL) async -> String? {
+    static func gitInit(_ u: URL) async -> String? {
         await Task.detached {
             let git = Process(), err = Pipe()
             git.executableURL = URL(fileURLWithPath: "/usr/bin/git")

@@ -203,6 +203,8 @@ final class ClaudeChat {
     private(set) var sessionCost = 0.0
     private(set) var limits: [Limit] = []
     private(set) var compacting = false
+    /// Claude's guess at your next message, shown in the empty composer (Tab takes it).
+    private(set) var nextPrompt = ""
     /// Files Claude suggests for an `@` mention.
     private(set) var fileMatches: [String] = []
     private(set) var tasks: [BackgroundTask] = []
@@ -320,7 +322,7 @@ final class ClaudeChat {
         input = inp.fileHandleForWriting
         effort = Self.settingsEffort()
         // Subagent steps come back tagged with their Task, so their cards can show them.
-        write(["type": "control_request", "request_id": "init", "request": ["subtype": "initialize", "forwardSubagentText": true]])
+        write(["type": "control_request", "request_id": "init", "request": ["subtype": "initialize", "forwardSubagentText": true, "promptSuggestions": true]])
         if history, let id = Self.flag("--resume", in: command) {
             loadHistory(id, until: Self.flag("--resume-session-at", in: command))
         }
@@ -333,9 +335,11 @@ final class ClaudeChat {
     // MARK: Sending
 
     func send(_ text: String, images: [Attachment] = []) {
+        LaunchGate.shared.startNow(sessionID)
         var t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty || !images.isEmpty, exited == nil else { return }
         let shown = t
+        nextPrompt = ""
         if !bashContext.isEmpty, !t.hasPrefix("/") {
             t = bashContext + "\n\n" + t
             bashContext = ""
@@ -608,6 +612,7 @@ final class ClaudeChat {
         replies = [:]
         asks = []
         queued = []
+        nextPrompt = ""
         clearLive()
         working = false
         interrupting = false
@@ -756,6 +761,9 @@ final class ClaudeChat {
             } else if let n = Self.notice(o) {
                 items.append(Item(id: "s-\(o["uuid"] as? String ?? UUID().uuidString)", kind: n.output ? .output : .notice, text: n.text))
             }
+        case "prompt_suggestion":
+            // Comes after the turn's result; a message already queued or sent makes it moot.
+            if !working, queued.isEmpty { nextPrompt = (o["suggestion"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
         case "rate_limit_event":
             if let w = (o["rate_limit_info"] as? [String: Any])?["unifiedWindows"] as? [String: Any] {
                 limits = [("five_hour", "5h"), ("seven_day", "7d")].compactMap { key, label in
@@ -988,6 +996,7 @@ final class ClaudeChat {
     private func setWorking(_ on: Bool) {
         guard working != on else { return }
         working = on
+        if on { nextPrompt = "" }
         report()
     }
 
@@ -1352,12 +1361,12 @@ final class ClaudeChatRegistry {
     func start(sessionID: String, command: String, cwd: String, env: [String: String], store: AppStore) {
         let c = ClaudeChat(sessionID: sessionID, cwd: cwd, store: store)
         chats[sessionID] = c
-        c.start(command: command, env: env)
+        LaunchGate.shared.run(sessionID) { c.start(command: command, env: env) }
     }
 
     func chat(_ id: String) -> ClaudeChat? { chats[id] }
 
-    func stop(_ id: String) { chats.removeValue(forKey: id)?.stop() }
+    func stop(_ id: String) { LaunchGate.shared.drop(id); chats.removeValue(forKey: id)?.stop() }
     func stopAll() { chats.keys.forEach(stop) }
 }
 

@@ -93,7 +93,64 @@ actor GitHubAuth {
     }
 }
 
-/// GitHub through the user's own `gh` CLI and its sign-in. Read-only.
+/// One change on GitHub, made only when the user presses its button (or allows an AI app to).
+enum GitHubAction {
+    enum Review: String { case approve, comment, requestChanges = "request-changes" }
+    enum Method: String, CaseIterable { case squash, merge, rebase }
+
+    case create(head: String, base: String, title: String, body: String, draft: Bool)
+    /// `sha`: the commit an approval is for.
+    case review(Int, Review, String, sha: String? = nil)
+    /// `sha`: the commit the user looked at. GitHub refuses if the branch moved since.
+    case merge(Int, Method, sha: String)
+    case rerunFailed(Int)
+
+    /// The long texts go in through `input`, never as arguments.
+    var args: [String] {
+        switch self {
+        case .create(let head, let base, let title, _, let draft):
+            ["pr", "create", "--head=\(head)", "--title=\(title)", "--body-file=-"] + (base.isEmpty ? [] : ["--base=\(base)"]) + (draft ? ["--draft"] : [])
+        case .review(let n, let r, let body, _): ["pr", "review", "\(n)", "--\(r.rawValue)"] + (body.isEmpty ? [] : ["--body-file=-"])
+        case .merge(let n, let m, let sha): ["pr", "merge", "\(n)", "--\(m.rawValue)", "--match-head-commit=\(sha)"]
+        case .rerunFailed(let id): ["run", "rerun", "\(id)", "--failed"]
+        }
+    }
+    var input: String? {
+        switch self {
+        case .create(_, _, _, let body, _): body
+        case .review(_, _, let body, _): body.isEmpty ? nil : body
+        default: nil
+        }
+    }
+    var doing: String {
+        switch self {
+        case .create: "Creating the pull request…"
+        case .review(let n, let r, _, _): r == .approve ? "Approving #\(n)…" : r == .comment ? "Commenting on #\(n)…" : "Requesting changes on #\(n)…"
+        case .merge(let n, _, _): "Merging #\(n)…"
+        case .rerunFailed: "Rerunning the failed jobs…"
+        }
+    }
+    var done: String {
+        switch self {
+        case .create: "Created the pull request"
+        case .review(let n, let r, _, _): r == .approve ? "Approved #\(n)" : r == .comment ? "Commented on #\(n)" : "Requested changes on #\(n)"
+        case .merge(let n, _, _): "Merged #\(n)"
+        case .rerunFailed: "Failed jobs are running again"
+        }
+    }
+}
+
+/// What a pull request's page needs beyond the list.
+struct GitHubPRDetail: Decodable {
+    var body: String
+    var headRefOid: String
+    var baseRefName: String
+    var mergeable: String
+    var additions: Int
+    var deletions: Int
+}
+
+/// GitHub through the user's own `gh` CLI and its sign-in. Reads on its own; writes only a `GitHubAction`.
 enum GitHub {
     /// "owner/repo" from a GitHub remote URL: https, ssh, and ssh host aliases
     /// such as `git@github.com-work:owner/repo.git`.
@@ -169,6 +226,49 @@ enum GitHub {
         let token = t.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         guard t.ok, !token.isEmpty else { throw ServiceError("Couldn't get \(account)'s GitHub sign-in from gh") }
         return ["GH_TOKEN": token]
+    }
+
+    /// Runs gh on the project's repository as the account that can see it.
+    private static func gh(_ p: Project, _ args: [String], input: String? = nil, timeout: TimeInterval = 60) async throws -> String {
+        guard let repo = try await detectRepo(p) else { throw ServiceError("\(p.name) has no GitHub repository") }
+        // Never the active account by default: a change must come from the one the user sees named.
+        guard let account = p.githubAccount ?? p.githubAccountSeen else { throw ServiceError("Refresh GitHub first: Brix doesn't know yet which account can see \(repo)") }
+        return try await ProcessRunner.check("gh", args + ["--repo=\(repo)"], env: try await env(for: account), input: input, timeout: timeout)
+    }
+
+    static func act(_ p: Project, _ a: GitHubAction) async throws -> String {
+        guard !p.isSample else { throw ServiceError("Not available in a sample project") }
+        // `gh pr review` has no --match-head-commit, so it's compared just before.
+        if case .review(let n, .approve, _, let sha?) = a {
+            let now = try await gh(p, ["pr", "view", "\(n)", "--json", "headRefOid", "--jq", ".headRefOid"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard now == sha else { throw ServiceError("#\(n) got new commits since you opened it. Look at them before approving.") }
+        }
+        return try await gh(p, a.args, input: a.input)
+    }
+
+    static func detail(_ p: Project, _ n: Int) async throws -> (GitHubPRDetail, [FileDiff]) {
+        async let d = gh(p, ["pr", "view", "\(n)", "--json", "body,headRefOid,baseRefName,mergeable,additions,deletions"])
+        async let diff = gh(p, ["pr", "diff", "\(n)", "--color=never"])
+        return (try decode(GitHubPRDetail.self, try await d), files(inDiff: try await diff))
+    }
+
+    /// A diff of many files, one by one. Lines of a file always start with a space, + or -,
+    /// so "diff --git" at the start of a line is a new file.
+    static func files(inDiff text: String) -> [FileDiff] {
+        var out: [FileDiff] = [], part: [String] = []
+        func flush() {
+            guard let first = part.first else { return }
+            let name = { (mark: String) in part.prefix { !$0.hasPrefix("@@ ") }.first { $0.hasPrefix(mark) }.map { String($0.dropFirst(mark.count)) } }
+            let path = name("+++ b/") ?? name("--- a/") ?? name("rename to ") ?? first.components(separatedBy: " b/").last ?? first
+            out.append(LiveGitService.parseDiff(part.joined(separator: "\n"), path: path))
+            part = []
+        }
+        for l in GitPatch.lines(text) {
+            if l.hasPrefix("diff --git ") { flush() }
+            if !part.isEmpty || l.hasPrefix("diff --git ") { part.append(l) }
+        }
+        flush()
+        return out
     }
 
     /// The repo isn't visible to this account (private to someone else).

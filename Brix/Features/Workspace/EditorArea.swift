@@ -214,7 +214,8 @@ struct EditorPane: View {
                          marks: ws.gutter[path] ?? [], highlight: claudeEditing ? ws.claudeBlock(in: path) : nil,
                          highlightColor: ws.project?.hue.color ?? Theme.violet, background: inTile ? Theme.pane : Theme.editor,
                          onCursor: { l, c in ws.cursor = (l, c); ws.cursorPath = path },
-                         onSelection: { r, t in if let abs = absolute { BrixIDEServer.shared.selectionChanged(path: abs, text: t, range: r) } })
+                         onSelection: { r, t in if let abs = absolute { BrixIDEServer.shared.selectionChanged(path: abs, text: t, range: r) } },
+                         jump: ws.jump?.path == path ? ws.jump?.line : nil, onJumped: { ws.jump = nil })
                     .overlay(alignment: .topTrailing) {
                         if lang == .markdown { mdToggle }
                     }

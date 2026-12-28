@@ -7,7 +7,7 @@ import MetricKit
 ///                     child processes), plus every main-thread stall and
 ///                     sustained high CPU as it happens
 ///   sample-<time>.txt a 3 s `sample` of Brix taken during a stall over 1 s or
-///                     30 s of high CPU (at most one every 10 minutes)
+///                     10 s of high CPU (at most one every 10 minutes)
 ///   metrickit-*.json  macOS's own hang, CPU and crash reports for Brix
 /// Files older than 7 days are deleted at launch. Help > Performance Log opens
 /// the folder.
@@ -74,7 +74,7 @@ final class PerfMonitor: NSObject, MXMetricManagerSubscriber, @unchecked Sendabl
         if hot == 1 || summary {
             log("\(hot > 0 ? "high-cpu" : "usage") cpu=\(Int(cpu))% mem=\(Int(MacStats.Sampler.appFootprint() / 1_048_576))MB threads=\(threadCount()) fds=\(openFiles()) children=\(childCount())")
         }
-        if hot == 3 { sample(reason: "high-cpu") }
+        if hot == 1 { sample(reason: "high-cpu") }
     }
 
     private func threadCount() -> Int {

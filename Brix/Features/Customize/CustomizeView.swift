@@ -10,7 +10,7 @@ struct CustomizeView: View {
         HStack(alignment: .top, spacing: gap) {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
-                    SegmentedControl(options: [("layout", "Layout"), ("agents", "Agents"), ("accounts", "Accounts"), ("ai", "MCP Server")], selection: Bindable(store).customizeTab, height: 26, fontSize: 12.5)
+                    SegmentedControl(options: [("layout", "Layout"), ("agents", "Agents"), ("accounts", "Accounts"), ("shortcuts", "Shortcuts"), ("ai", "MCP Server")], selection: Bindable(store).customizeTab, height: 26, fontSize: 12.5)
                     Spacer()
                 }
                 .padding(.horizontal, 12).frame(height: 44).hairlineBottom()
@@ -18,6 +18,7 @@ struct CustomizeView: View {
                 case "agents": AgentSettingsView()
                 case "accounts": AccountsSettings()
                 case "ai": MCPSettingsView()
+                case "shortcuts": ShortcutSettings()
                 default: LayoutSettings()
                 }
             }
@@ -31,7 +32,7 @@ struct CustomizeView: View {
     }
 }
 
-private let editablePanels: [PanelKind] = [.explorer, .sourceControl, .terminal, .plan, .agentFiles, .inspector, .connections]
+private let editablePanels: [PanelKind] = [.explorer, .search, .sourceControl, .terminal, .plan, .agentFiles, .inspector, .connections]
 
 private struct LayoutSettings: View {
     @Environment(AppStore.self) private var store
@@ -59,6 +60,7 @@ private struct LayoutSettings: View {
                     s.agents = store.settings.agents
                     s.defaultAgent = store.settings.defaultAgent
                     s.mcp = store.settings.mcp
+                    s.shortcuts = store.settings.shortcuts
                     store.settings = s
                     store.toast(.info, "Layout and appearance reset")
                 }
@@ -92,6 +94,7 @@ private struct LayoutSettings: View {
         s.agents = store.settings.agents
         s.defaultAgent = store.settings.defaultAgent
         s.mcp = store.settings.mcp
+                    s.shortcuts = store.settings.shortcuts
         s.expandedProjects = store.settings.expandedProjects
         s.collapsedSections = store.settings.collapsedSections
         return layout.sameArrangement(as: .preset(.code)) && layout.presetName == BuiltinPreset.code.rawValue && store.settings == s
@@ -320,6 +323,7 @@ private struct AppearanceSettings: View {
                     segment("Theme", "Dark, light, or follow macOS", AppearanceMode.allCases.map { ($0, $0.label) }, $store.settings.appearance)
                     codeFontRow
                     segment("Panel spacing", "How far apart the islands float", IslandSpacing.allCases.map { ($0, $0.label) }, $store.settings.spacing)
+                    segment("Text size", "Everywhere but terminals", TextSize.allCases.map { ($0, $0.label) }, $store.settings.textSize)
                     segment("Density", "Row height and text size", Density.allCases.map { ($0, $0.label) }, $store.settings.density)
                     segment("Sidebar position", "Put navigation on either edge", SidebarPosition.allCases.map { ($0, $0.label) }, $store.settings.sidebarPosition)
                     segment("Sidebar style", "Full labels or a slim icon rail", SidebarStyle.allCases.map { ($0, $0.label) }, $store.settings.sidebarStyle)

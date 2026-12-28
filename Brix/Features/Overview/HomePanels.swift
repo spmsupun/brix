@@ -99,16 +99,46 @@ struct SinceLastVisit: View {
                         .padding(.horizontal, 7).padding(.vertical, 1).background(Capsule().fill(Theme.amber))
                 }
             }
-            if all.isEmpty {
-                EmptyState(symbol: "checkmark.seal", message: "All clear. Nothing needs you right now.")
-            } else {
-                ScrollView {
-                    VStack(spacing: 2) { ForEach(all) { row($0) } }.padding(6)
+            ScrollView {
+                VStack(spacing: 2) {
+                    if all.isEmpty {
+                        Label("All clear. Nothing needs you right now.", systemImage: "checkmark.seal").font(Typo.ui(12.5)).foregroundStyle(Theme.text3)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 10)
+                    }
+                    ForEach(all) { row($0) }
+                    if all.count < 5, !recent.isEmpty {
+                        Text("Pick up where you left off").font(Typo.ui(11, .semibold)).foregroundStyle(Theme.text3)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.top, 12).padding(.bottom, 4)
+                        ForEach(recent.prefix(6 - all.count)) { project($0) }
+                    }
                 }
+                .padding(6)
             }
         }
         .frame(maxHeight: .infinity)
         .island()
+    }
+
+    private var recent: [Project] {
+        store.library.projects.filter { $0.lastOpened > .distantPast && $0.parentID == nil }.sorted { $0.lastOpened > $1.lastOpened }
+    }
+
+    private func project(_ p: Project) -> some View {
+        let n = store.changeCount(p.id)
+        let facts = [store.git[p.id]?.branch ?? "", n > 0 ? "\(n) changed" : "", "opened \(RelativeTime.ago(p.lastOpened))"].filter { !$0.isEmpty }
+        return Button { store.openProject(p.id) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "folder").font(.system(size: 12)).foregroundStyle(p.hue.color)
+                    .frame(width: 28, height: 28).background(RoundedRectangle(cornerRadius: 8).fill(p.hue.color.opacity(0.12)))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(store.fullName(p)).font(Typo.ui(13, .medium)).foregroundStyle(Theme.text).lineLimit(1)
+                    Text(facts.joined(separator: " · ")).font(Typo.ui(11.5)).foregroundStyle(Theme.text3).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10).frame(height: 46).contentShape(Rectangle())
+        }
+        .buttonStyle(.hand)
     }
 
     private func row(_ i: Item) -> some View {
@@ -145,7 +175,7 @@ struct SinceLastVisit: View {
             ws.focus(session: s.id)
             Task {
                 if s.isLive { try? await Task.sleep(nanoseconds: 2_500_000_000) }
-                store.sendInput(s.id, prompt)
+                store.sendInput(s.id, prompt, first: true)
             }
         }
     }

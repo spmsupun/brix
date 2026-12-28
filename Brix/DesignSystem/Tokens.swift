@@ -172,14 +172,19 @@ enum Metrics {
     var family: String?
     /// Code font family; empty is SF Mono.
     var codeFamily = ""
+    /// Shortcuts the user changed, by command id (see `Keys`).
+    var keys: [String: String] = [:]
 }
 
 enum Typo {
-    static func ui(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+    /// Nothing is drawn under 11 pt.
+    static func ui(_ small: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+        let size = max(small, 11)
         if let f = UIScale.shared.family { return .custom(f, size: size + UIScale.shared.bump).weight(weight) }
         return .system(size: size + UIScale.shared.bump, weight: weight, design: UIScale.shared.design)
     }
-    static func mono(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+    static func mono(_ small: CGFloat, _ weight: Font.Weight = .regular) -> Font {
+        let size = max(small, 11)
         let family = UIScale.shared.codeFamily
         if !family.isEmpty, NSFont(name: family, size: size) != nil || NSFontManager.shared.availableMembers(ofFontFamily: family) != nil {
             return .custom(family, size: size + UIScale.shared.bump).weight(weight)

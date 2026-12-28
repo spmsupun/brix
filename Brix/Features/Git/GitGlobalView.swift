@@ -6,7 +6,11 @@ struct ReviewView: View {
     @Environment(AppStore.self) private var store
     let ws: WorkspaceStore
     @State private var diff: FileDiff?
+    /// The change `diff` belongs to. The old one stays up while the next loads, and must not be acted on.
+    @State private var diffOf = ""
     @State private var loading = false
+    /// Changed lines selected in the diff.
+    @State private var picked: Set<Int> = []
 
     private var git: GitRepoState? { store.git[ws.projectID] }
 
@@ -21,7 +25,7 @@ struct ReviewView: View {
         VStack(spacing: 0) {
             if let g = git, let c = change {
                 header(c)
-                diffBody
+                if c.conflict { ConflictView(ws: ws, path: c.path, version: cacheKey(c)) } else { diffBody(c) }
                 CommitBox(ws: ws, git: g, compact: false)
             } else if let g = git, g.isRepo {
                 EmptyState(symbol: "checkmark.circle", message: "Nothing to commit. Working tree clean.", actionTitle: g.ahead > 0 ? "Push ↑\(g.ahead)" : nil) { store.push(ws.projectID) }
@@ -33,6 +37,8 @@ struct ReviewView: View {
         }
         .island(Theme.editor)
         .task(id: change.map(cacheKey) ?? "") { await load() }
+        // Line numbers mean other lines in another diff.
+        .onChange(of: "\(ws.state.diffMode) \(change?.id ?? "")") { picked = [] }
     }
 
     /// A diff is reused only while the file is unchanged: same counts, size and
@@ -46,7 +52,7 @@ struct ReviewView: View {
     private func load() async {
         guard let p = ws.project, let c = change else { diff = nil; return }
         let key = cacheKey(c)
-        if let cached = ws.diffs[key] { diff = cached; return }
+        if let cached = ws.diffs[key] { (diff, diffOf) = (cached, c.id); return }
         loading = true
         do {
             let d = try await store.svc(p).git.diff(p, change: c)
@@ -54,7 +60,7 @@ struct ReviewView: View {
             ws.diffs[key] = d
             // A newer load owns what's shown now.
             guard !Task.isCancelled else { return }
-            diff = d
+            (diff, diffOf) = (d, c.id)
         } catch {
             guard !Task.isCancelled, !(error is CancellationError) else { return }
             diff = nil
@@ -79,12 +85,20 @@ struct ReviewView: View {
             AddDel(add: c.add, del: c.del, size: 11).fixedSize()
             SegmentedControl(options: [(DiffMode.unified, "Unified"), (DiffMode.split, "Split")],
                              selection: Binding(get: { ws.state.diffMode }, set: { ws.state.diffMode = $0 }), fill: Theme.input)
+            let some = !picked.isEmpty && ws.state.diffMode == .unified && diff?.raw.isEmpty == false && diffOf == c.id
+            if some, let d = diff {
+                SubtleButton(title: "\(c.staged ? "Unstage" : "Stage") \(picked.count) Line\(picked.count == 1 ? "" : "s")", height: 28) { store.applyLines(ws.projectID, d, picked, c.staged ? .unstage : .stage) }
+                if !c.staged {
+                    IconButton(symbol: "arrow.uturn.backward", label: "Discard selected lines", size: 28, iconSize: 12) { store.applyLines(ws.projectID, d, picked, .discard) }
+                }
+            } else if !c.conflict {
             SubtleButton(title: c.staged ? "Unstage" : "Stage", height: 28) {
                 if c.staged { store.unstage(ws.projectID, [c.path]) } else { store.stage(ws.projectID, [c.path]) }
                 ws.state.reviewFile = (c.staged ? "w:" : "s:") + c.path
             }
             if !c.staged {
                 IconButton(symbol: "arrow.uturn.backward", label: "Discard changes", size: 28, iconSize: 12) { store.requestDiscard(ws.projectID, [c.path]) }
+            }
             }
         }
         .padding(.leading, 14).padding(.trailing, 12)
@@ -105,14 +119,15 @@ struct ReviewView: View {
         .accessibilityLabel("Choose changed file")
     }
 
-    @ViewBuilder private var diffBody: some View {
+    @ViewBuilder private func diffBody(_ c: GitFileChange) -> some View {
         if let d = diff {
+            let act: ((Set<Int>, PatchAction) -> Void)? = d.raw.isEmpty || diffOf != c.id ? nil : { store.applyLines(ws.projectID, d, $0, $1) }
             if d.lines.isEmpty {
                 EmptyState(symbol: "doc", message: "No textual changes (binary file or mode change).")
             } else if ws.state.diffMode == .unified {
-                UnifiedDiffView(diff: d)
+                UnifiedDiffView(diff: d, staged: c.staged, picked: $picked, act: act)
             } else {
-                SplitDiffView(diff: d)
+                SplitDiffView(diff: d, staged: c.staged, act: act)
             }
         } else if loading {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -151,13 +166,27 @@ struct DiffRowStyle {
 /// The unified diff: one native text view (only what's on screen is laid out,
 /// so long diffs scroll smoothly), full-width tints per line, and a gutter with
 /// old and new line numbers. Text selects and copies like any editor.
+///
+/// With `act`, each hunk has Stage (or Unstage) and Discard beside its header, and
+/// the right-click menu does the same for the hunk or the selected lines.
 struct UnifiedDiffView: NSViewRepresentable {
     let diff: FileDiff
+    var staged = false
+    var picked: Binding<Set<Int>>? = nil
+    var act: ((Set<Int>, PatchAction) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator() }
-    final class Coordinator {
+    final class Coordinator: NSObject, NSTextViewDelegate {
         var path = ""
         var shown: [String] = []
+        var picked: Binding<Set<Int>>?
+
+        func textViewDidChangeSelection(_ n: Notification) {
+            guard let tv = n.object as? DiffTextView, let picked else { return }
+            let now = tv.pickedLines
+            // Not while SwiftUI is updating (new text moves the selection).
+            DispatchQueue.main.async { if picked.wrappedValue != now { picked.wrappedValue = now } }
+        }
     }
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -172,6 +201,7 @@ struct UnifiedDiffView: NSViewRepresentable {
         tv.isEditable = false
         tv.isSelectable = true
         tv.isRichText = false
+        tv.delegate = context.coordinator
         tv.drawsBackground = true
         tv.backgroundColor = DiffInk.background
         tv.textContainerInset = NSSize(width: 6, height: 8)
@@ -193,6 +223,11 @@ struct UnifiedDiffView: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         // Compared by content: a re-read of the same diff (new line ids) keeps the
         // scroll position and selection; only a different file goes back to the top.
+        context.coordinator.picked = picked
+        if let tv = scroll.documentView as? DiffTextView {
+            if (tv.act == nil) != (act == nil) || tv.staged != staged { scroll.verticalRulerView?.needsDisplay = true }
+            (tv.act, tv.staged, tv.diff) = (act, staged, diff)
+        }
         let content = diff.lines.map { "\($0.kind)|\($0.old ?? -1)|\($0.new ?? -1)|\($0.text)" }
         guard content != context.coordinator.shown, let tv = scroll.documentView as? DiffTextView else { return }
         let newFile = diff.path != context.coordinator.path
@@ -218,6 +253,8 @@ struct UnifiedDiffView: NSViewRepresentable {
         tv.lines = diff.lines.map { ($0.kind, $0.old, $0.new) }
         tv.lineStarts = starts
         tv.textStorage?.setAttributedString(out)
+        // Line numbers of the old text mean other lines now.
+        tv.setSelectedRange(NSRange(location: 0, length: 0))
         if newFile { tv.scroll(.zero) }
         scroll.verticalRulerView?.needsDisplay = true
     }
@@ -227,6 +264,38 @@ struct UnifiedDiffView: NSViewRepresentable {
 final class DiffTextView: NSTextView {
     var lines: [(kind: DiffLineKind, old: Int?, new: Int?)] = []
     var lineStarts: [Int] = []
+    var diff: FileDiff?
+    var staged = false
+    var act: ((Set<Int>, PatchAction) -> Void)?
+
+    /// Added and removed lines the selection touches.
+    var pickedLines: Set<Int> {
+        let r = selectedRange()
+        guard r.length > 0, !lineStarts.isEmpty else { return [] }
+        return Set((line(at: r.location)...line(at: NSMaxRange(r) - 1)).filter { [.add, .del].contains(lines[$0].kind) })
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        // Before super, which selects the word clicked on.
+        let some = pickedLines
+        let i = line(at: characterIndexForInsertion(at: convert(event.locationInWindow, from: nil)))
+        let menu = super.menu(for: event) ?? NSMenu()
+        guard let act, let hunk = diff?.hunk(at: i), !hunk.isEmpty else { return menu }
+        var at = 0
+        func add(_ title: String, _ lines: Set<Int>, _ a: PatchAction) {
+            let item = ClosureMenuItem(title: title, action: #selector(ClosureMenuItem.fire), keyEquivalent: "")
+            item.target = item
+            item.handler = { act(lines, a) }
+            menu.insertItem(item, at: at)
+            at += 1
+        }
+        for (what, set) in [(some.count == 1 ? "Selected Line" : "\(some.count) Selected Lines", some), ("Hunk", hunk)] where !set.isEmpty {
+            add("\(staged ? "Unstage" : "Stage") \(what)", set, staged ? .unstage : .stage)
+            if !staged { add("Discard \(what)…", set, .discard) }
+        }
+        menu.insertItem(.separator(), at: at)
+        return menu
+    }
 
     /// The diff line a character belongs to.
     func line(at char: Int) -> Int {
@@ -288,7 +357,28 @@ final class DiffRuler: NSRulerView {
     deinit { NotificationCenter.default.removeObserver(self) }
 
     @objc private func redraw(_ n: Notification) {
-        if (n.object as? NSView) === scrollView?.contentView { needsDisplay = true }
+        if (n.object as? NSView) === scrollView?.contentView { needsDisplay = true; window?.invalidateCursorRects(for: self) }
+    }
+
+    private static let discardX = 52.0
+
+    /// Header rows on screen, with the line each is.
+    private func hunkRows() -> [(Int, NSRect)] {
+        guard let tv = diffView, tv.act != nil else { return [] }
+        let shift = convert(NSPoint.zero, from: tv).y
+        var out: [(Int, NSRect)] = []
+        tv.visibleLines(in: tv.visibleRect) { i, frag in
+            if tv.lines[i].kind == .hunk { out.append((i, NSRect(x: 0, y: frag.minY + shift, width: ruleThickness, height: frag.height))) }
+        }
+        return out
+    }
+
+    override func resetCursorRects() { for (_, r) in hunkRows() { addCursorRect(r, cursor: .pointingHand) } }
+
+    override func mouseDown(with event: NSEvent) {
+        let at = convert(event.locationInWindow, from: nil)
+        guard let tv = diffView, let (i, _) = hunkRows().first(where: { $0.1.contains(at) }), let hunk = tv.diff?.hunk(at: i) else { return super.mouseDown(with: event) }
+        tv.act?(hunk, tv.staged ? .unstage : at.x < Self.discardX - 4 ? .stage : .discard)
     }
 
     override func draw(_ dirtyRect: NSRect) { drawHashMarksAndLabels(in: dirtyRect) }
@@ -305,6 +395,13 @@ final class DiffRuler: NSRulerView {
             if l.kind != .context && l.kind != .hunk {
                 (l.kind == .add ? DiffInk.addBg : DiffInk.delBg).setFill()
                 NSRect(x: 0, y: y, width: ruleThickness, height: frag.height).fill()
+            }
+            if l.kind == .hunk, tv.act != nil {
+                let a: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: DiffInk.body]
+                for (title, x) in [(tv.staged ? "Unstage" : "Stage", 10.0), (tv.staged ? "" : "Discard", Self.discardX)] {
+                    let s = title as NSString
+                    s.draw(at: NSPoint(x: x, y: y + (frag.height - s.size(withAttributes: a).height) / 2), withAttributes: a)
+                }
             }
             func put(_ s: String, right: CGFloat, color: NSColor? = nil) {
                 var a = attrs
@@ -340,11 +437,15 @@ enum DiffInk {
 
 struct SplitDiffView: View {
     let diff: FileDiff
+    var staged = false
+    var act: ((Set<Int>, PatchAction) -> Void)? = nil
 
     private struct Pair: Identifiable {
         let id: Int
         var left: DiffLine?
         var right: DiffLine?
+        /// For a hunk's header: its line in the diff.
+        var hunk: Int? = nil
     }
 
     /// Pairs runs of deletions with following additions.
@@ -357,11 +458,11 @@ struct SplitDiffView: View {
             }
             dels = []; adds = []
         }
-        for l in diff.lines {
+        for (i, l) in diff.lines.enumerated() {
             switch l.kind {
             case .del: if !adds.isEmpty { flush() }; dels.append(l)
             case .add: adds.append(l)
-            default: flush(); out.append(Pair(id: out.count, left: l, right: l))
+            default: flush(); out.append(Pair(id: out.count, left: l, right: l, hunk: l.kind == .hunk ? i : nil))
             }
         }
         flush()
@@ -378,6 +479,15 @@ struct SplitDiffView: View {
                         side(p.right, number: p.right?.new)
                     }
                     .frame(height: 20)
+                    .overlay(alignment: .trailing) {
+                        if let act, let h = p.hunk {
+                            HStack(spacing: 10) {
+                                Button(staged ? "Unstage" : "Stage") { act(diff.hunk(at: h), staged ? .unstage : .stage) }
+                                if !staged { Button("Discard") { act(diff.hunk(at: h), .discard) } }
+                            }
+                            .buttonStyle(.hand).font(Typo.ui(11, .medium)).foregroundStyle(Theme.body).padding(.horizontal, 10).frame(height: 20).background(Theme.editor)
+                        }
+                    }
                 }
             }
             .padding(.vertical, 8)
@@ -563,6 +673,7 @@ struct GitGlobalView: View {
                     .padding(6)
                 }
                 if g.isClean { EmptyState(symbol: "checkmark.circle", message: "Nothing to commit.") }
+                StashList(projectID: ws.projectID, stashes: g.stashes)
             } else {
                 EmptyState(symbol: "arrow.triangle.branch", message: "Not a Git repository.")
             }

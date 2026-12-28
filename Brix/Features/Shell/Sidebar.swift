@@ -177,7 +177,11 @@ private struct FullSidebar: View {
         } else if open {
             VStack(alignment: .leading, spacing: 0) {
                 let sessions = store.sessions.filter { $0.projectID == p.id }
-                ForEach(sessions) { s in sessionRow(s, hue: p.hue.color) }
+                let order = sessions.map(\.id)
+                ForEach(sessions) { s in
+                    sessionRow(s, hue: p.hue.color)
+                        .reorderableRow(s.id, list: "sessions-\(p.id)", order: order, state: rowDrag) { from, to in store.moveSession(order[from], onto: order[to]) }
+                }
                 HStack(spacing: 4) {
                     dashedButton("Agent", icon: AnyView(AgentMark(agent: store.agent(p.agentID) ?? store.agent(store.settings.defaultAgent) ?? store.enabledAgents.first, size: 10))) {
                         store.startAgent(project: p.id)
@@ -288,7 +292,9 @@ private struct FullSidebar: View {
         let ids = Set(repos.map(\.id) + [p.id])
         let sessions = store.sessions.filter { $0.projectID.map(ids.contains) == true }
         var parts: [String] = []
-        if !repos.isEmpty { parts.append("\(repos.count) repos") }
+        let copies = repos.filter { $0.worktreeOf != nil }.count
+        if repos.count > copies { parts.append("\(repos.count - copies) repos") }
+        if copies > 0 { parts.append("\(copies) worktree\(copies == 1 ? "" : "s")") }
         if !sessions.isEmpty { parts.append(sessions.count == 1 ? "1 session" : "\(sessions.count) sessions") }
         if sessions.contains(where: { $0.kind == .agent && $0.state == .running }) { parts.append("agent working") }
         guard !parts.isEmpty else { return nil }
@@ -451,7 +457,11 @@ private struct FullSidebar: View {
         let target = repos.first { $0.id == lastRepo[p.id] ?? UserDefaults.standard.string(forKey: "sidebar.lastRepo.\(p.id)") }
         let changed = repos.filter { lineChanges($0.id) > 0 || store.changeCount($0.id) > 0 }.count
         return VStack(alignment: .leading, spacing: 0) {
-            ForEach(sessions) { s in sessionRow(s, hue: hue, repo: repos.first { $0.id == s.projectID }) }
+            let order = sessions.map(\.id)
+            ForEach(sessions) { s in
+                sessionRow(s, hue: hue, repo: repos.first { $0.id == s.projectID })
+                    .reorderableRow(s.id, list: "sessions-\(p.id)", order: order, state: rowDrag) { from, to in store.moveSession(order[from], onto: order[to]) }
+            }
             HStack(spacing: 4) {
                 dashedButton("Agent", icon: AnyView(Text("✳").font(.system(size: 11)).foregroundStyle(Self.agentOrange))) {
                     store.startAgent(project: (target ?? p).id)
@@ -465,7 +475,7 @@ private struct FullSidebar: View {
                     [MenuSpec.header("Start new sessions in"), MenuSpec(title: "\(p.name) (top folder)", checked: target == nil) { pickRepo(nil, in: p) }]
                         + repos.map { r in MenuSpec(title: r.name, checked: target?.id == r.id) { pickRepo(r.id, in: p) } }
                 }) {
-                    Text("in \(target?.name ?? "any repo") ▾").font(Typo.ui(10.5)).foregroundStyle(Theme.meta).lineLimit(1)
+                    Text("in \(target?.name ?? (store.git[p.id]?.isRepo == true ? p.name : "any repo")) ▾").font(Typo.ui(10.5)).foregroundStyle(Theme.meta).lineLimit(1)
                 }
                 .padding(.leading, 2)
                 .accessibilityLabel("Repository for new sessions: \(target?.name ?? p.name)")
@@ -478,7 +488,7 @@ private struct FullSidebar: View {
                     HStack(spacing: 6) {
                         Image(systemName: "chevron.right").font(.system(size: 7, weight: .bold)).foregroundStyle(Theme.meta)
                             .rotationEffect(.degrees(reposOpen ? 90 : 0))
-                        Text("Repositories").font(Typo.ui(11, .semibold)).foregroundStyle(Theme.text2).fixedSize()
+                        Text(repos.allSatisfy { $0.worktreeOf != nil } ? "Worktrees" : "Repositories").font(Typo.ui(11, .semibold)).foregroundStyle(Theme.text2).fixedSize()
                         Text("\(changed) changed · \(repos.count - changed) clean").font(Typo.ui(10.5)).foregroundStyle(Theme.meta).lineLimit(1)
                         Spacer(minLength: 0)
                     }
@@ -539,8 +549,9 @@ private struct FullSidebar: View {
 
     private func repoRow(_ r: Project, in p: Project) -> some View {
         let g = store.git[r.id]
-        let (dominant, _) = branches(store.children(of: p.id))
-        let off = g.map { !$0.branch.isEmpty && $0.branch != dominant } ?? false
+        let (dominant, _) = branches(store.repositories(of: p.id))
+        // A worktree is named after its branch.
+        let off = r.worktreeOf == nil && g.map { !$0.branch.isEmpty && $0.branch != dominant } ?? false
         let lines = lineChanges(r.id), files = store.changeCount(r.id)
         let working = agentWorking(r.id)
         let hovering = hoveredRepo == r.id
@@ -630,7 +641,11 @@ private struct FullSidebar: View {
             .separator,
             MenuSpec(title: "Pull", symbol: "arrow.down") { store.pull(r.id) },
             MenuSpec(title: "Push", symbol: "arrow.up") { store.push(r.id) },
-            .separator,
+            .separator
+        ] + (r.worktreeOf.flatMap(store.project).map { main in
+            [MenuSpec(title: "Merge into \(store.git[main.id]?.branch ?? main.name)…", symbol: "arrow.triangle.merge") { store.requestMerge(main.id, branch: store.git[r.id]?.branch ?? r.name) },
+             MenuSpec(title: "Delete Worktree…", symbol: "trash", destructive: true) { store.requestRemoveWorktree(r.id) }, .separator]
+        } ?? [MenuSpec(title: "Agent on Its Own Branch…", symbol: "arrow.triangle.branch") { store.sheet = .newWorktree(r.id) }, .separator]) + [
             MenuSpec(title: "Reveal in Finder", symbol: "folder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) },
             MenuSpec(title: "Copy Path", symbol: "doc.on.doc") {
                 NSPasteboard.general.clearContents()
@@ -975,7 +990,8 @@ private struct FullSidebar: View {
     private var footer: some View {
         HStack(spacing: 8) {
             MenuButton(items: {
-                [MenuSpec(title: "Project Folder…", symbol: "folder.badge.plus", key: "⌘O") { store.sheet = .addProject },
+                [MenuSpec(title: "New Project…", symbol: "plus.rectangle.on.folder", key: "⇧⌘N") { store.sheet = .newProject },
+                 MenuSpec(title: "Project Folder…", symbol: "folder.badge.plus", key: "⌘O") { store.sheet = .addProject },
                  MenuSpec(title: "SSH Host…", symbol: "globe") { store.sheet = .editHost(nil) },
                  MenuSpec(title: "Database…", symbol: "cylinder.split.1x2") { store.sheet = .editDatabase(nil) },
                  MenuSpec(title: "Docker Target…", symbol: "shippingbox") { store.sheet = .addDocker },
@@ -1174,6 +1190,9 @@ struct ProjectContextMenu: View {
         Button("Overview") { store.route = .projectHome(project.id) }
         Button("Open in Terminal") { store.newTerminal(project: project.id, attach: false); store.route = .terminals }
         Button("Start Agent Here…") { store.startAgent(project: project.id) }
+        if store.git[project.id]?.isRepo == true, !project.isSample {
+            Button("Start Agent on Its Own Branch…") { store.sheet = .newWorktree(project.id) }
+        }
         Divider()
         Button("Reveal in Finder") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: project.expandedPath) }
             .disabled(project.isSample)
@@ -1182,6 +1201,10 @@ struct ProjectContextMenu: View {
         Button("Rename and Change Icon…") { store.projectSettingsSection = "General"; store.route = .projectSettings(project.id) }
         Button("Project Settings…") { store.route = .projectSettings(project.id) }
         Divider()
+        if let main = project.worktreeOf.flatMap(store.project), let branch = store.git[project.id]?.branch {
+            Button("Merge into \(store.git[main.id]?.branch ?? main.name)…") { store.requestMerge(main.id, branch: branch) }
+            Button("Delete Worktree…", role: .destructive) { store.requestRemoveWorktree(project.id) }
+        }
         Button("Remove…", role: .destructive) { store.requestRemoveProject(project.id) }
     }
 }
@@ -1311,7 +1334,7 @@ struct BranchGlyph: Shape {
 /// Nothing secret goes in (passwords stay in the Keychain).
 extension AppStore {
     func tooltip(_ p: Project) -> HoverTipContent {
-        let repos = children(of: p.id)
+        let repos = repositories(of: p.id)
         var out = [p.name, (p.path as NSString).abbreviatingWithTildeInPath]
         // The framework often names the language too ("Next.js 15 · TypeScript"): each word once.
         var stack: [String] = []

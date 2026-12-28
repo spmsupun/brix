@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftTerm
 
 /// Menu bar commands. Every shortcut in the app is listed here.
 struct BrixCommands: Commands {
@@ -10,66 +11,76 @@ struct BrixCommands: Commands {
         CommandGroup(after: .appInfo) {
             Button("Check for Updates…") { AppUpdater.shared.check() }
                 .disabled(!AppUpdater.shared.enabled)
+            Button("Install “brix” Command…") { store.installCommand() }
         }
 
         CommandGroup(replacing: .newItem) {
-            Button("New Terminal") { newTerminal() }.keyboardShortcut("t", modifiers: .command)
-            Button("New Agent Session…") { newAgent() }.keyboardShortcut("t", modifiers: [.command, .option])
-            Button("Reopen Closed Tab") { ws?.reopenClosedTab() }.keyboardShortcut("t", modifiers: [.command, .shift])
+            Button("New Terminal") { newTerminal() }.keys("newTerminal")
+            Button("New Agent Session…") { newAgent() }.keys("newAgent")
+            Button("Reopen Closed Tab") { ws?.reopenClosedTab() }.keys("reopenTab")
                 .disabled(ws?.closedTabs.isEmpty ?? true)
             // On the Databases screen ⌘O goes to a table or console instead.
+            Button("New Project…") { store.sheet = .newProject }.keys("newProject")
             Button("Open Project…") { if store.route == .databases { store.dataWorkspace.goTo = true } else { store.sheet = .addProject } }
-                .keyboardShortcut("o", modifiers: .command)
-            Button("Connect to Server…") { store.route = .ssh }.keyboardShortcut("s", modifiers: [.command, .shift])
+                .keys("openProject")
+            Button("Connect to Server…") { store.route = .ssh }.keys("connectServer")
             Divider()
             Button("Add SSH Host…") { store.sheet = .editHost(nil) }
             Button("Add Database…") { store.sheet = .editDatabase(nil) }
             Button("Add Docker Target…") { store.sheet = .addDocker }
             Divider()
-            Button("Save") { if let ws, let f = ws.activeEditedFile { ws.save(f) } }.keyboardShortcut("s", modifiers: .command)
+            Button("Save") { if let ws, let f = ws.activeEditedFile { ws.save(f) } }.keys("save")
                 .disabled(!(ws.flatMap { w in w.activeEditedFile.map(w.isDirty) } ?? false))
-            Button("Save All") { ws?.saveAll() }.keyboardShortcut("s", modifiers: [.command, .option])
+            Button("Save All") { ws?.saveAll() }.keys("saveAll")
             Divider()
-            Button("Close Tab") { closeTab() }.keyboardShortcut("w", modifiers: .command)
+            Button("Close Tab") { closeTab() }.keys("closeTab")
                 .disabled(!canCloseTab)
         }
 
+        CommandGroup(after: .pasteboard) {
+            Divider()
+            Button("Find…") { find(.showFindInterface) }.keys("find")
+            Button("Find Next") { find(.nextMatch) }.keys("findNext")
+            Button("Find Previous") { find(.previousMatch) }.keys("findPrevious")
+            Button("Find in Project…") { ws?.showSearch() }.keys("findInProject").disabled(ws == nil)
+        }
+
         CommandGroup(after: .sidebar) {
-            Button("Command Palette") { store.paletteOpen.toggle() }.keyboardShortcut("k", modifiers: .command)
-            Button("Go to File…") { goToFile() }.keyboardShortcut("p", modifiers: .command)
+            Button("Command Palette") { store.paletteOpen.toggle() }.keys("palette")
+            Button("Go to File…") { goToFile() }.keys("goToFile")
             Divider()
-            Button("Toggle Sidebar") { store.settings.sidebarHidden.toggle() }.keyboardShortcut("s", modifiers: [.control, .command])
-            Button("Toggle Inspector") { toggle(.inspector) }.keyboardShortcut("0", modifiers: [.option, .command])
+            Button("Toggle Sidebar") { store.settings.sidebarHidden.toggle() }.keys("sidebar")
+            Button("Toggle Inspector") { toggle(.inspector) }.keys("inspector")
             Divider()
-            Button("Explorer") { toggle(.explorer) }.keyboardShortcut("e", modifiers: [.option, .command])
-            Button("Source Control") { toggle(.sourceControl) }.keyboardShortcut("g", modifiers: [.option, .command])
-            Button("Terminal") { toggle(.terminal) }.keyboardShortcut("j", modifiers: [.option, .command])
-            Button("Inspector Panel") { toggle(.inspector) }.keyboardShortcut("i", modifiers: [.option, .command])
-            Button("Connections") { toggle(.connections) }.keyboardShortcut("l", modifiers: [.option, .command])
+            Button("Explorer") { toggle(.explorer) }.keys("explorer")
+            Button("Source Control") { toggle(.sourceControl) }.keys("sourceControl")
+            Button("Terminal") { toggle(.terminal) }.keys("terminal")
+            Button("Inspector Panel") { toggle(.inspector) }.keys("inspectorPanel")
+            Button("Connections") { toggle(.connections) }.keys("connections")
             Divider()
-            Button("Split Right") { split(vertical: false) }.keyboardShortcut("d", modifiers: .command)
-            Button("Split Down") { split(vertical: true) }.keyboardShortcut("d", modifiers: [.command, .shift])
+            Button("Split Right") { split(vertical: false) }.keys("splitRight")
+            Button("Split Down") { split(vertical: true) }.keys("splitDown")
         }
 
         CommandMenu("Panes") {
             Button("Split into 2 × 2") { split2x2() }
-            Button("Move Tab to New Pane") { tiled { $0.moveActiveTabToNewPane() } }.keyboardShortcut(.rightArrow, modifiers: [.control, .option, .command])
-            Button("Equalize Sizes") { tiled { $0.state.panes.equalize() } }.keyboardShortcut("=", modifiers: [.control, .command])
-            Button("Maximize Pane") { tiled { $0.toggleMaximizePane() } }.keyboardShortcut(.return, modifiers: [.command, .shift])
-            Button("Close Pane") { tiled { $0.closeFocusedPane() } }.keyboardShortcut("w", modifiers: [.option, .command])
+            Button("Move Tab to New Pane") { tiled { $0.moveActiveTabToNewPane() } }.keys("tabToPane")
+            Button("Equalize Sizes") { tiled { $0.state.panes.equalize() } }.keys("equalize")
+            Button("Maximize Pane") { tiled { $0.toggleMaximizePane() } }.keys("maximize")
+            Button("Close Pane") { tiled { $0.closeFocusedPane() } }.keys("closePane")
             Divider()
             // Disabled without a pane that way, so the keys reach the terminal or editor.
-            Button("Focus Pane Left") { tiled { $0.focusPane(.left) } }.keyboardShortcut(.leftArrow, modifiers: [.option, .command]).disabled(!hasNeighbour(.left))
-            Button("Focus Pane Right") { tiled { $0.focusPane(.right) } }.keyboardShortcut(.rightArrow, modifiers: [.option, .command]).disabled(!hasNeighbour(.right))
-            Button("Focus Pane Above") { tiled { $0.focusPane(.top) } }.keyboardShortcut(.upArrow, modifiers: [.option, .command]).disabled(!hasNeighbour(.top))
-            Button("Focus Pane Below") { tiled { $0.focusPane(.bottom) } }.keyboardShortcut(.downArrow, modifiers: [.option, .command]).disabled(!hasNeighbour(.bottom))
+            Button("Focus Pane Left") { tiled { $0.focusPane(.left) } }.keys("focusLeft").disabled(!hasNeighbour(.left))
+            Button("Focus Pane Right") { tiled { $0.focusPane(.right) } }.keys("focusRight").disabled(!hasNeighbour(.right))
+            Button("Focus Pane Above") { tiled { $0.focusPane(.top) } }.keys("focusUp").disabled(!hasNeighbour(.top))
+            Button("Focus Pane Below") { tiled { $0.focusPane(.bottom) } }.keys("focusDown").disabled(!hasNeighbour(.bottom))
             Divider()
-            Button("Move Tab Left") { tiled { $0.moveTabToNeighbour(.left) } }.keyboardShortcut(.leftArrow, modifiers: [.control, .shift]).disabled(!hasNeighbour(.left))
-            Button("Move Tab Right") { tiled { $0.moveTabToNeighbour(.right) } }.keyboardShortcut(.rightArrow, modifiers: [.control, .shift]).disabled(!hasNeighbour(.right))
-            Button("Move Tab Up") { tiled { $0.moveTabToNeighbour(.top) } }.keyboardShortcut(.upArrow, modifiers: [.control, .shift]).disabled(!hasNeighbour(.top))
-            Button("Move Tab Down") { tiled { $0.moveTabToNeighbour(.bottom) } }.keyboardShortcut(.downArrow, modifiers: [.control, .shift]).disabled(!hasNeighbour(.bottom))
-            Button("Next Tab") { ws?.cycleTab(1) }.keyboardShortcut(.tab, modifiers: .control)
-            Button("Previous Tab") { ws?.cycleTab(-1) }.keyboardShortcut(.tab, modifiers: [.control, .shift])
+            Button("Move Tab Left") { tiled { $0.moveTabToNeighbour(.left) } }.keys("tabLeft").disabled(!hasNeighbour(.left))
+            Button("Move Tab Right") { tiled { $0.moveTabToNeighbour(.right) } }.keys("tabRight").disabled(!hasNeighbour(.right))
+            Button("Move Tab Up") { tiled { $0.moveTabToNeighbour(.top) } }.keys("tabUp").disabled(!hasNeighbour(.top))
+            Button("Move Tab Down") { tiled { $0.moveTabToNeighbour(.bottom) } }.keys("tabDown").disabled(!hasNeighbour(.bottom))
+            Button("Next Tab") { ws?.cycleTab(1) }.keys("nextTab")
+            Button("Previous Tab") { ws?.cycleTab(-1) }.keys("previousTab")
         }
 
         CommandMenu("Layout") {
@@ -80,10 +91,10 @@ struct BrixCommands: Commands {
             Divider()
             Button("Save Layout as Preset…") { if let id = store.currentProjectID { store.sheet = .savePreset(id) } }
             Divider()
-            Button("Move Panel Left") { movePanel(.left) }.keyboardShortcut(.leftArrow, modifiers: [.control, .option])
-            Button("Move Panel Right") { movePanel(.right) }.keyboardShortcut(.rightArrow, modifiers: [.control, .option])
-            Button("Move Panel to Bottom") { movePanel(.bottom) }.keyboardShortcut(.downArrow, modifiers: [.control, .option])
-            Button("Float Panel") { floatPanel() }.keyboardShortcut("f", modifiers: [.control, .option])
+            Button("Move Panel Left") { movePanel(.left) }.keys("panelLeft")
+            Button("Move Panel Right") { movePanel(.right) }.keys("panelRight")
+            Button("Move Panel to Bottom") { movePanel(.bottom) }.keys("panelBottom")
+            Button("Float Panel") { floatPanel() }.keys("panelFloat")
             Divider()
             Button("Move Sidebar to \(store.settings.sidebarPosition == .left ? "Right" : "Left")") {
                 store.settings.sidebarPosition = store.settings.sidebarPosition == .left ? .right : .left
@@ -94,8 +105,10 @@ struct BrixCommands: Commands {
         }
 
         CommandMenu("Go") {
-            Button("Back") { store.goBack() }.keyboardShortcut("[", modifiers: .command).disabled(store.nav.back.isEmpty)
-            Button("Forward") { store.goForward() }.keyboardShortcut("]", modifiers: .command).disabled(store.nav.forward.isEmpty)
+            Button("Next Waiting Agent") { store.revealNextWaiting() }.keys("nextWaiting")
+            Divider()
+            Button("Back") { store.goBack() }.keys("back").disabled(store.nav.back.isEmpty)
+            Button("Forward") { store.goForward() }.keys("forward").disabled(store.nav.forward.isEmpty)
             Divider()
             ForEach(Array(Route.numbered.enumerated()), id: \.offset) { i, r in
                 Button(r.title) { store.go(r) }.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
@@ -103,9 +116,10 @@ struct BrixCommands: Commands {
             Divider()
             Button("Recent Files") { store.go(.recentFiles) }
             Button("Database Connections") { store.go(.dbConnections) }
+            Button("Saved Prompts…") { store.sheet = .prompts(nil) }
             Divider()
-            Button("Previous Project") { store.switchProject(-1) }.keyboardShortcut("[", modifiers: [.command, .shift])
-            Button("Next Project") { store.switchProject(1) }.keyboardShortcut("]", modifiers: [.command, .shift])
+            Button("Previous Project") { store.switchProject(-1) }.keys("previousProject")
+            Button("Next Project") { store.switchProject(1) }.keys("nextProject")
         }
 
         CommandGroup(replacing: .help) {
@@ -157,6 +171,15 @@ struct BrixCommands: Commands {
         }
         guard let ws else { return }
         if ws.state.layout.centre == .agents { ws.closeActiveTab() }
+    }
+
+    /// The find bar of the editor or terminal with the keyboard, else the last terminal used.
+    private func find(_ action: NSTextFinder.Action) {
+        let sender = NSMenuItem()
+        sender.tag = action.rawValue
+        if let r = NSApp.keyWindow?.firstResponder as? NSTextView, !r.isFieldEditor { r.performTextFinderAction(sender); return }
+        if NSApp.keyWindow?.firstResponder is TerminalView { NSApp.sendAction(#selector(NSResponder.performTextFinderAction(_:)), to: nil, from: sender); return }
+        if let v = store.focusedSessionID.flatMap(TerminalRegistry.shared.view), v.window != nil { v.performTextFinderAction(sender) }
     }
 
     private func goToFile() {
